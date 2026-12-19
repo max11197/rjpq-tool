@@ -167,8 +167,3 @@ function sendToRoom(payload) {
         hostConn.send(payload);
     }
 }
-
-/** 送出本機整份盤面 */
-function sendFullSync() {
-    sendToRoom({ type: 'FULL_SYNC', data: roomData, xData: xMarkData });
-}

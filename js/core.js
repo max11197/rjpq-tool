@@ -178,41 +178,6 @@
         enforceOnePerRow(state, index, value);
     }
 
-    /**
-     * 以路線字串整條覆寫某玩家的標記，字串第 1 位為第 1 層，例如 "4221".
-     * 會先清除該玩家原有的所有（正解或 X）標記，不覆蓋其他玩家的正解。
-     * 回傳盤面是否有變動。
-     */
-    function applyPath(state, player, pathStr, isX) {
-        if (!isValidPlayer(player) || !/^[1-4]{1,10}$/.test(pathStr)) return false;
-
-        let changed = false;
-        const bit = playerBit(player);
-
-        for (let i = 0; i < CELLS; i++) {
-            if (isX && (state.xMarkData[i] & bit)) {
-                state.xMarkData[i] &= ~bit;
-                changed = true;
-            } else if (!isX && state.roomData[i] === player) {
-                state.roomData[i] = EMPTY;
-                changed = true;
-            }
-        }
-
-        for (let k = 0; k < pathStr.length; k++) {
-            const index = cellIndex(k + 1, Number(pathStr[k]));
-            if (state.roomData[index] !== EMPTY) continue;
-            if (isX) {
-                state.xMarkData[index] |= bit;
-            } else {
-                state.roomData[index] = player;
-                state.xMarkData[index] = 0;
-            }
-            changed = true;
-        }
-        return changed;
-    }
-
     // --- 路線顯示 ---
 
     /** 取得玩家每層的正解平台：陣列索引 0 為第 1 層，未知為 null */
@@ -391,7 +356,7 @@
         createBoard, resetBoard,
         isValidIndex, isValidPlayer, isValidRoomData, isValidXMarkData, isValidMessage,
         playerBit, playersInMask, describeCell,
-        enforceOnePerRow, overwriteWarning, toggleCell, applyRemoteUpdate, applyPath,
+        enforceOnePerRow, overwriteWarning, toggleCell, applyRemoteUpdate,
         getPlayerPath, formatPath,
         analyzeRow, analyzeBoard, getPlayerRoute, routeProgress, findOverwrites,
         shortcutLayer, shortcutIndex,

@@ -7,8 +7,6 @@
     <title>RJPQ 工具</title>
     <!-- 引入 PeerJS 用於瀏覽器 P2P 通訊 -->
     <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
-    <!-- 引入 Tesseract.js 用於純前端 OCR 辨識 -->
-    <script src='https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js'></script>
     <link rel="stylesheet" href="./css/style.css">
 </head>
 
@@ -53,80 +51,6 @@
             </div>
             <div id="path" class="path-display">
                 ????? ?????
-            </div>
-        </div>
-
-        <div class="ai-controls" id="ai-controls-main">
-            <select id="resSelect" class="name-input res-select">
-                <option value="1920x1080" selected>1920x1080</option>
-                <option value="1680x1050">1680x1050</option>
-                <option value="1600x1200">1600x1200</option>
-                <option value="1600x1024">1600x1024</option>
-                <option value="1600x900">1600x900</option>
-                <option value="1440x1080">1440x1080</option>
-                <option value="1440x900">1440x900</option>
-                <option value="1366x768">1366x768</option>
-                <option value="1360x768">1360x768</option>
-                <option value="1280x1024">1280x1024</option>
-                <option value="1280x960">1280x960</option>
-                <option value="1280x800">1280x800</option>
-                <option value="1280x768">1280x768</option>
-                <option value="1280x720">1280x720</option>
-                <option value="1024x768">1024x768</option>
-                <option value="800x600">800x600</option>
-            </select>
-            <button id="btnCapture" class="capture-btn" onclick="startDetectionParams()">自動偵測</button>
-            <button id="btnManualRoi" class="capture-btn" onclick="startDetectionParams(true)">手動選取</button>
-            <button id="btnPause" class="capture-btn btn-warning" style="display: none;"
-                onclick="togglePauseDetection()">暫停(P)</button>
-
-            <label class="inline-option">
-                <input type="checkbox" id="chkFilterPlayer"
-                    onchange="document.getElementById('playerNameInput').style.display = this.checked ? 'inline-block' : 'none'">
-                僅偵測該玩家對話
-            </label>
-            <input type="text" id="playerNameInput" class="name-input player-name-input" placeholder="輸入遊戲暱稱"
-                style="display: none;">
-
-            <div class="interval-control">
-                偵測頻率:
-                <input type="range" id="intervalRange" class="interval-range" min="50" max="2000" step="10" value="150"
-                    oninput="document.getElementById('intervalInput').value = this.value">
-                <input type="number" id="intervalInput" class="interval-input" value="150"
-                    oninput="document.getElementById('intervalRange').value = this.value"> ms
-            </div>
-
-            <div id="detect-status" class="status-text">先選擇左側解析度後點選按鈕啟動對話輸入辨識。預設抓取特定比例的左下角。</div>
-        </div>
-
-        <!-- 手動 ROI 設定區 -->
-        <div id="roi-setup" class="ai-controls roi-setup" style="display: none;">
-            <div class="roi-hint">請拖曳紅框與白點調整偵測區域，涵蓋「聊天輸入框」與「頻道發言」</div>
-            <div class="roi-body">
-                <div class="roi-preview">
-                    <video id="previewVideo" autoplay muted></video>
-                    <!-- 滑鼠拖曳容器（位置與大小由 JS 更新） -->
-                    <div id="roi-box-interactive" style="left: 0%; top: 70%; width: 40%; height: 15%;">
-                        <div class="resize-handle" data-resize="tl"></div>
-                        <div class="resize-handle" data-resize="tc"></div>
-                        <div class="resize-handle" data-resize="tr"></div>
-                        <div class="resize-handle" data-resize="ml"></div>
-                        <div class="resize-handle" data-resize="mr"></div>
-                        <div class="resize-handle" data-resize="bl"></div>
-                        <div class="resize-handle" data-resize="bc"></div>
-                        <div class="resize-handle" data-resize="br"></div>
-                    </div>
-                </div>
-                <div class="roi-params">
-                    <div class="roi-params-title">設定參數：</div>
-                    <div>X 偏移: <span id="val-x">0</span>%</div>
-                    <div>Y 偏移: <span id="val-y">70</span>%</div>
-                    <div>寬度: <span id="val-w">40</span>%</div>
-                    <div>高度: <span id="val-h">15</span>%</div>
-
-                    <button class="capture-btn btn-success roi-confirm" onclick="confirmRoiAndStart()">確定並開始</button>
-                    <button class="capture-btn btn-danger" onclick="stopDetectionParams()">取消/停止</button>
-                </div>
             </div>
         </div>
 
@@ -183,10 +107,6 @@
                     <p>切換當前選中玩家的 X標記模式</p>
                 </div>
                 <div class="instruction-item">
-                    <span class="key">P</span>
-                    <p>偵測中時暫停 / 恢復自動掃描</p>
-                </div>
-                <div class="instruction-item">
                     <span class="key">R</span>
                     <p>觸發重設確認並清空所有位置</p>
                 </div>
@@ -218,10 +138,6 @@
 
     <!-- 短暫提示（例如平台被隊友覆蓋） -->
     <div id="toast"></div>
-
-    <!-- 隱藏的 DOM，用於接收並處理螢幕畫面 -->
-    <video id="screenVideo" autoplay hidden></video>
-    <canvas id="screenCanvas" hidden></canvas>
 
     <!-- 顏色設定 Modal -->
     <div id="color-settings-modal" class="modal-overlay" style="display: none;">
@@ -267,7 +183,6 @@
     <script src="js/core.js" defer></script>
     <script src="js/p2p.js" defer></script>
     <script src="js/ui.js" defer></script>
-    <script src="js/detector.js" defer></script>
     <script src="js/main.js" defer></script>
 </body>
 

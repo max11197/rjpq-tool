@@ -214,68 +214,6 @@ describe('applyRemoteUpdate', () => {
     });
 });
 
-describe('applyPath', () => {
-    test('依字串由第 1 層往上填入正解', () => {
-        const s = RJPQ.createBoard();
-        assert.equal(RJPQ.applyPath(s, P1, '4213', false), true);
-        assert.equal(at(s, 1, 4), P1);
-        assert.equal(at(s, 2, 2), P1);
-        assert.equal(at(s, 3, 1), P1);
-        assert.equal(at(s, 4, 3), P1);
-        assert.deepEqual(RJPQ.getPlayerPath(s.roomData, P1).slice(0, 5), [4, 2, 1, 3, null]);
-    });
-
-    test('會先清除該玩家舊路線', () => {
-        const s = RJPQ.createBoard();
-        RJPQ.applyPath(s, P1, '1111111111', false);
-        RJPQ.applyPath(s, P1, '22', false);
-        assert.deepEqual(RJPQ.getPlayerPath(s.roomData, P1), [2, 2, null, null, null, null, null, null, null, null]);
-    });
-
-    test('不覆蓋他人正解，也不清除他人', () => {
-        const s = RJPQ.createBoard();
-        RJPQ.applyPath(s, P2, '1', false);
-        RJPQ.applyPath(s, P1, '12', false);
-        assert.equal(at(s, 1, 1), P2);
-        assert.equal(at(s, 2, 2), P1);
-    });
-
-    test('X 模式只動自己的 X 位元，且不覆蓋正解格', () => {
-        const s = RJPQ.createBoard();
-        s.roomData[RJPQ.cellIndex(2, 3)] = P4;
-        s.xMarkData[RJPQ.cellIndex(5, 1)] = 0b0011; // P1、P2 的舊 X
-        RJPQ.applyPath(s, P1, '13', true);
-        assert.equal(xAt(s, 1, 1), 0b0001);
-        assert.equal(xAt(s, 2, 3), 0, '正解格不打 X');
-        assert.equal(xAt(s, 5, 1), 0b0010, '只清除自己的舊 X');
-        assert.equal(at(s, 2, 3), P4);
-    });
-
-    test('一般模式填入時清除該格 X', () => {
-        const s = RJPQ.createBoard();
-        s.xMarkData[RJPQ.cellIndex(1, 3)] = 0b1000;
-        RJPQ.applyPath(s, P1, '3', false);
-        assert.equal(xAt(s, 1, 3), 0);
-    });
-
-    test('非法輸入不變動盤面', () => {
-        const s = RJPQ.createBoard();
-        assert.equal(RJPQ.applyPath(s, P1, '', false), false);
-        assert.equal(RJPQ.applyPath(s, P1, '1250', false), false);
-        assert.equal(RJPQ.applyPath(s, P1, '12345678901', false), false);
-        assert.equal(RJPQ.applyPath(s, -1, '12', false), false);
-        assert.ok(s.roomData.every(v => v === EMPTY));
-    });
-
-    test('重複套用相同路線，盤面結果不變', () => {
-        const s = RJPQ.createBoard();
-        RJPQ.applyPath(s, P3, '44', false);
-        const before = [...s.roomData];
-        RJPQ.applyPath(s, P3, '44', false);
-        assert.deepEqual(s.roomData, before);
-    });
-});
-
 describe('路線顯示', () => {
     test('formatPath 於第 5、6 位之間插入空格', () => {
         assert.equal(RJPQ.formatPath([4, 2, 2, null, null, null, null, null, null, null]), '422?? ?????');

@@ -326,8 +326,6 @@ function createShortcutHandler(win) {
             clearPending();
         } else if (playerKeys.includes(key)) {
             setSelectedColor(playerKeys.indexOf(key));
-        } else if (key === 'p') {
-            if (typeof isDetecting !== 'undefined' && isDetecting) togglePauseDetection();
         } else if (key === 'x') {
             if (selectedColor !== -1) toggleXMode(selectedColor);
         } else if (key === 'r') {

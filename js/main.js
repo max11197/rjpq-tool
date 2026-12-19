@@ -46,7 +46,6 @@ document.addEventListener("DOMContentLoaded", () => {
             if (controls) {
                 controls.style.display = 'none';
             }
-            document.querySelectorAll('.ai-controls').forEach(el => el.style.display = 'none');
             document.querySelectorAll('.instruction-section').forEach(el => el.style.display = 'none');
         }
 
