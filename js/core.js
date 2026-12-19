@@ -591,9 +591,31 @@
 
     // --- 房號 ---
 
-    /** 只保留英數字與 - */
+    /** 只保留英數字與 -，並轉為大寫（房號不分大小寫） */
     function filterRoomCode(code) {
-        return String(code).replace(/[^A-Za-z0-9\-]/g, "");
+        return String(code).replace(/[^A-Za-z0-9\-]/g, "").toUpperCase();
+    }
+
+    // 短房號字元：排除易混淆的 0/O、1/I/L
+    const ROOM_CODE_CHARS = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";
+    const ROOM_CODE_LENGTH = 6;
+
+    /**
+     * 產生隨機短房號（例如 K7P3QX）。
+     * randomBytes(n) 回傳 n 個 0~255 的亂數，預設用 crypto.getRandomValues；
+     * 以拒絕取樣避免取餘數造成的分布不均。
+     */
+    function generateRoomCode(randomBytes) {
+        const getBytes = randomBytes || (n => globalThis.crypto.getRandomValues(new Uint8Array(n)));
+        const n = ROOM_CODE_CHARS.length;
+        const limit = 256 - (256 % n);
+        let code = "";
+        while (code.length < ROOM_CODE_LENGTH) {
+            for (const b of getBytes(ROOM_CODE_LENGTH)) {
+                if (b < limit && code.length < ROOM_CODE_LENGTH) code += ROOM_CODE_CHARS[b % n];
+            }
+        }
+        return code;
     }
 
     return {
@@ -608,6 +630,6 @@
         shortcutLayer, shortcutIndex,
         parseVoiceAnswers, stripWakeWord, voiceCandidates, chooseVoiceAnswer, findAnswerLayer, applyVoiceAnswers,
         analyzePresence,
-        filterRoomCode
+        filterRoomCode, generateRoomCode, ROOM_CODE_CHARS, ROOM_CODE_LENGTH
     };
 });

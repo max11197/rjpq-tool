@@ -256,9 +256,34 @@ describe('快捷鍵', () => {
 });
 
 describe('房號過濾', () => {
-    test('只保留英數字與 -', () => {
-        assert.equal(RJPQ.filterRoomCode('ab c-12_?&'), 'abc-12');
+    test('只保留英數字與 -，並轉為大寫', () => {
+        assert.equal(RJPQ.filterRoomCode('ab c-12_?&'), 'ABC-12');
         assert.equal(RJPQ.filterRoomCode('房號'), '');
+        assert.equal(RJPQ.filterRoomCode('k7p3qx'), RJPQ.filterRoomCode('K7P3QX'));
+    });
+});
+
+describe('短房號 generateRoomCode', () => {
+    test('預設亂數：6 碼且只含允許字元', () => {
+        for (let i = 0; i < 200; i++) {
+            const code = RJPQ.generateRoomCode();
+            assert.equal(code.length, RJPQ.ROOM_CODE_LENGTH);
+            assert.match(code, /^[23456789ABCDEFGHJKMNPQRSTUVWXYZ]+$/);
+            assert.equal(RJPQ.filterRoomCode(code), code);
+        }
+    });
+
+    test('不含易混淆字元', () => {
+        assert.doesNotMatch(RJPQ.ROOM_CODE_CHARS, /[01OIL]/);
+    });
+
+    test('依亂數取字元，超出範圍的位元組會被丟棄重抽', () => {
+        const n = RJPQ.ROOM_CODE_CHARS.length;
+        const limit = 256 - (256 % n);
+        const batches = [[0, 1, limit, 255, 2, 3], [4, 5, 6, 7, 8, 9]];
+        const code = RJPQ.generateRoomCode(() => batches.shift());
+        const C = RJPQ.ROOM_CODE_CHARS;
+        assert.equal(code, C[0] + C[1] + C[2] + C[3] + C[4] + C[5]);
     });
 });
 

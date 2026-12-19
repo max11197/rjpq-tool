@@ -1,6 +1,7 @@
 // --- 全域變數 ---
 const urlParams = new URLSearchParams(window.location.search);
-let roomCode = urlParams.get("code");
+// 房號不分大小寫，一律正規化（舊網址的小寫 GUID、自訂房號都適用）
+let roomCode = RJPQ.filterRoomCode(urlParams.get("code") || "");
 let roomPwd = urlParams.get("pwd");
 const isObserver = urlParams.get("obs") === "1";
 
@@ -28,6 +29,11 @@ document.addEventListener("DOMContentLoaded", () => {
             });
         }
     } else {
+        if (urlParams.get("code") !== roomCode) {
+            // 網址列同步成正規化後的房號，複製出去的網址才會一致
+            urlParams.set("code", roomCode);
+            history.replaceState(null, "", `?${urlParams.toString()}${location.hash}`);
+        }
         if (roomPwd === null) {
             roomPwd = prompt("請輸入房間密碼 (若無密碼請直接按確定留白):") || "";
         }
@@ -82,11 +88,11 @@ function joinRoom() {
     window.location.search = `?code=${encodeURIComponent(code)}&pwd=${encodeURIComponent(pwd)}` + (obsChecked ? "&obs=1" : "");
 }
 
-// 建立房間 (產生隨機 ID)
+// 建立房間 (產生隨機短房號)
 function createRoom() {
     const pwdInput = document.getElementById('passwordInput');
     const pwd = pwdInput ? pwdInput.value.trim() : "";
-    const randomCode = crypto.randomUUID();
+    const randomCode = RJPQ.generateRoomCode();
 
     window.location.search = `?code=${randomCode}&pwd=${encodeURIComponent(pwd)}`;
 }

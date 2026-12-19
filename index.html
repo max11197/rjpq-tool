@@ -16,10 +16,11 @@
     <div id="room-setup-overlay" class="modal-overlay" style="display: none;">
         <div class="setup-card">
             <h1 class="setup-title">RJPQ 工具</h1>
-            <p class="setup-subtitle">輸入房間代碼或建立新房間以開始，自訂房號請點選加入房間</p>
+            <p class="setup-subtitle">輸入房間代碼加入，或建立新房間取得 6 碼房號；自訂房號請輸入後點選加入房間</p>
 
             <div class="input-group">
-                <input type="text" id="roomInput" class="setup-input" placeholder="輸入房間代碼或建立新房間以開始" maxlength="50">
+                <input type="text" id="roomInput" class="setup-input" placeholder="房間代碼 (不分大小寫)" maxlength="50"
+                    autocomplete="off" autocapitalize="characters" spellcheck="false">
                 <input type="password" id="passwordInput" class="setup-input" placeholder="輸入房間密碼 (無密碼請留白)">
                 <label class="observer-option">
                     <input type="checkbox" id="chkObserver">

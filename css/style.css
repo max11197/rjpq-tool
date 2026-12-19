@@ -85,6 +85,7 @@ body {
     font-weight: 600;
     color: #38bdf8;
     text-shadow: 0 0 10px rgba(56, 189, 248, 0.3);
+    letter-spacing: 0.08em;
     display: inline-flex;
     align-items: center;
     gap: 8px;
@@ -523,6 +524,11 @@ body {
     justify-content: center;
     gap: 8px;
     cursor: pointer;
+}
+
+/* 房號不分大小寫，輸入時直接顯示大寫（placeholder 不受影響） */
+#roomInput:not(:placeholder-shown) {
+    text-transform: uppercase;
 }
 
 #roomInput:focus {

@@ -13,6 +13,7 @@
 ## 執行方式
 
 - 直接以瀏覽器開啟 `index.html`（或任一靜態伺服器），網址參數：`?code=<房號>&pwd=<密碼>[&obs=1]`。
+- 房號：「建立新房間」產生 6 碼短房號（`RJPQ.generateRoomCode`，字元排除 0/O、1/I/L），短房號本身就是房號，沒有對照表；也可輸入自訂房號。房號一律經 `RJPQ.filterRoomCode` 正規化（只留英數與 `-`、轉大寫，即不分大小寫），網址參數與正規化結果不同時以 `history.replaceState` 改寫網址列。密碼選填。
 - 外部依賴走 CDN：supabase-js 2.120.1（只用 Realtime；Supabase 專案 `rjpq-tool`，URL 與 publishable key 寫在 `js/realtime.js` 開頭）。
 - 單元測試：`npm test`（Node 內建 `node:test`，無任何相依套件，需 Node 20+）。測試檔在 `tests/`，只測 `js/core.js` 的純邏輯。
 - 無 lint、無打包。UI / 連線變更請開兩個以上分頁進同一房號手動測試同步。
