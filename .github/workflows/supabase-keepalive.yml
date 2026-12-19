@@ -1,0 +1,22 @@
+# Supabase 免費專案 7 天沒有資料庫查詢會被暫停（Realtime 不算），每天呼叫一次 keepalive.ping()
+# 函式定義見 supabase/migrations/20261219_keepalive_ping.sql
+name: Supabase keepalive
+
+on:
+  schedule:
+    - cron: '17 3 * * *' # 每天 UTC 03:17（台灣 11:17）
+  workflow_dispatch: # 可在 Actions 頁面手動執行
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping Supabase
+        env:
+          SUPABASE_URL: https://wfqwafxslurqddyascfi.supabase.co
+          # publishable key 本來就公開在 js/realtime.js，不需要放 secrets
+          SUPABASE_KEY: sb_publishable_rqQSo2kY0ZHO030QcatW4g_u6ckiLwo
+        run: |
+          curl -fsS "$SUPABASE_URL/rest/v1/rpc/ping" \
+            -H "apikey: $SUPABASE_KEY" \
+            -H "Accept-Profile: keepalive"
