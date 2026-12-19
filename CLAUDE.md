@@ -16,15 +16,17 @@
 - 外部依賴走 CDN：PeerJS 1.5.4（使用 PeerJS 公開信令伺服器）。
 - 單元測試：`npm test`（Node 內建 `node:test`，無任何相依套件，需 Node 20+）。測試檔在 `tests/`，只測 `js/core.js` 的純邏輯。
 - 無 lint、無打包。UI / P2P 變更請開兩個以上分頁進同一房號手動測試同步。
+- 語音輸入需要安全環境（https 或 localhost），`file://` 在部分瀏覽器不能使用麥克風。本機測試用 `python -m http.server` 再開 `http://localhost:8000`。
 
 ## 檔案結構
 
 載入順序固定（皆為 `defer` 的全域腳本，彼此透過全域變數/函式溝通）：
 
-1. `js/core.js` — **純邏輯**（座標換算、盤面操作、訊息驗證、路線格式、快捷鍵換算），以全域 `RJPQ` 匯出，Node 可 `require`。不得碰 DOM 或網路。
+1. `js/core.js` — **純邏輯**（座標換算、盤面操作、訊息驗證、路線格式、快捷鍵換算、語音指令解析），以全域 `RJPQ` 匯出，Node 可 `require`。不得碰 DOM 或網路。
 2. `js/p2p.js` — PeerJS 連線、`handleData` 訊息處理、`broadcast`、`sendToRoom`
 3. `js/ui.js` — 平台繪製、`clickPlatform`、快捷鍵、懸浮視窗、顏色設定、長按 O/X 面板
-4. `js/main.js` — 全域狀態宣告（`roomData`、`xMarkData`、`selectedColor`…）、房間建立/加入、`requestReset`
+4. `js/voice.js` — 語音輸入：Web Speech API 辨識、輸入延遲、音量門檻、喚醒詞、語音列 UI
+5. `js/main.js` — 全域狀態宣告（`roomData`、`xMarkData`、`selectedColor`…）、房間建立/加入、`requestReset`
 
 新增邏輯時：能寫成純函式的放 `core.js` 並補測試，其餘檔案只負責 DOM 與網路。
 
@@ -61,6 +63,22 @@
 - 共用：`buildPlatformGrid(container, { compact, win })` 繪製平台格、`createShortcutHandler(win)` 處理快捷鍵；懸浮視窗樣式在 `STATUS_WINDOW_CSS`，沿用主頁的 class 名稱。
 - `renderPlatforms()` 會順便呼叫 `refreshStatusWindow()`；選取玩家/X 模式變更呼叫 `syncPopupControls()`，顏色變更呼叫 `syncPopupColors()`。
 - 確認框 `showCustomConfirm(msg, win)` 會顯示在觸發操作的視窗內。
+
+## 語音輸入（`voice.js`）
+
+- 指令格式「層數 平台 [動作]」，一句可多組：`一一`＝第 1 層 1 號 O、`一一 叉`＝X、`一一 消`＝清除自己的標記；`十一`～`十四`＝第 10 層（「十」就是 10 這個 token，**不做十一 = 11 的十進位換算**）。動作只作用於前一組；沒說動作就是 O，不看 X 模式勾選。
+- `RJPQ.parseVoiceCommand(text)` → `{ ok, commands: [{ layer, platform, action: 'o'|'x'|'clear' }] }` 或 `{ ok: false, reason }`。中英數字、同音字、動作詞表都在 `core.js` 的 `VOICE_*` 常數；`第/層/號/格/平台` 當分隔符號；阿拉伯數字 `10` 後接 1~4 或結尾視為 10，其餘逐位切開。任何一處不合法**整句拒絕**。
+- `RJPQ.applyVoiceMark(state, index, player, action)`：與執行次數無關的直接寫入（重複說不會變成取消），**不經 `overwriteWarning`、不跳確認框**，可覆蓋他人；回傳 `{ changed, overwrote }`。執行完一句只 `renderPlatforms()` 一次，有變動的格子各送一次 `UPDATE`。結果用中性色的 `showVoiceToast`（不是紅色的 `showToast`）。
+- 只處理本機：只寫入 `selectedColor`，不轉送語音或文字。開啟前必須已選玩家；觀察模式隱藏語音列。
+- 輸入延遲 `voiceDelay`（300~3000ms，預設 800）：任何 interim/final 結果都重新計時，到期才把累積的 final 文字交給解析；只有 interim 不執行。
+- 音量門檻 `voiceThreshold`（0~100，0 = 關閉）：另開一路 `getUserMedia`（echoCancellation/noiseSuppression），由 AudioWorklet（Blob URL 載入）每 50ms 回報 RMS，換算為 -60dB→0、0dB→100。執行時取「這句話第一個結果前 1.5 秒起（但不早於上次執行）」的最大音量，低於門檻就丟棄。音量偵測沒在運作（例如被拒絕權限）時不套用門檻。
+- 背景分頁的 `setTimeout` 會被節流到約 1 秒，所以 AudioWorklet 的每次音量回報也會檢查延遲是否到期（`onVoiceLevel` → `checkVoiceFlush`）。
+- 喚醒詞（預設關閉）：`RJPQ.stripWakeWord` 比對開頭（忽略空白、標點、全半形），去掉後再解析。
+- 自動重啟：`onend` 時若使用者沒關閉就約 300ms 後 `start()`；`network` 錯誤以 1/2/4/8/16 秒退避，最多 5 次；`not-allowed` / `service-not-allowed` / `audio-capture` 直接關閉。
+- 設定存在 `localStorage`：`rjpq.voiceLang`、`rjpq.voiceDelay`、`rjpq.voiceThreshold`、`rjpq.voiceWakeWord`（JSON `{ enabled, word }`）。設 `rjpq.voiceDebug` 為任意值時，console 會印出每次 final 的原始文字。
+- 快捷鍵 `V` 開關（主頁與懸浮視窗）；懸浮視窗標題旁有 🎤 收音指示（`syncPopupVoice()`），點擊也能開關。
+- **「十一」vs「11」尚未實測**：Chrome 中文辨識可能把「十一」轉成「11」，這樣會被解析成第 1 層 1 號。要用真人聲音在 Chrome 開 `rjpq.voiceDebug` 實測「一一」「十一」「十四」「二十一」的原始文字，再決定要不要調整（目前快速說明已提供「十層一」、"ten one" 等替代說法）。Chrome 的語音辨識不吃 `--use-file-for-fake-audio-capture`，無法用 TTS 音檔自動化測試。
+- 自動化測試做法：以 CDP `Page.addScriptToEvaluateOnNewDocument` 注入假的 `SpeechRecognition`（手動觸發 `onresult`/`onend`/`onerror`）與假的 `getUserMedia`（OscillatorNode + GainNode 控制音量）。注意被測分頁若在背景，計時器會被節流。
 
 ## 開發慣例
 

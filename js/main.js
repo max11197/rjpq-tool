@@ -46,6 +46,8 @@ document.addEventListener("DOMContentLoaded", () => {
             if (controls) {
                 controls.style.display = 'none';
             }
+            const voiceControls = document.getElementById('voice-controls');
+            if (voiceControls) voiceControls.style.display = 'none';
             document.querySelectorAll('.instruction-section').forEach(el => el.style.display = 'none');
         }
 

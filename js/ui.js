@@ -328,6 +328,8 @@ function createShortcutHandler(win) {
             setSelectedColor(playerKeys.indexOf(key));
         } else if (key === 'x') {
             if (selectedColor !== -1) toggleXMode(selectedColor);
+        } else if (key === 'v') {
+            toggleVoice(win);
         } else if (key === 'r') {
             requestReset();
         } else if (/^[0-9]$/.test(e.key)) {
@@ -363,22 +365,29 @@ function hideShortcutBubble() {
 }
 
 const TOAST_MS = 4000;
-let toastTimer = null;
 
-/** 短暫提示（主頁與懸浮視窗同時顯示） */
-function showToast(text) {
-    const els = [document.getElementById('toast')];
-    const win = getStatusWindow();
-    if (win) els.push(win.document.getElementById('pip-toast'));
-    for (const el of els.filter(Boolean)) {
-        el.innerText = text;
-        el.style.display = 'block';
-    }
-    if (toastTimer) clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => {
-        for (const el of els.filter(Boolean)) el.style.display = 'none';
-    }, TOAST_MS);
+/** 建立短暫提示函式：同時顯示在主頁（mainId）與懸浮視窗（popupId） */
+function createFlashMessage(mainId, popupId) {
+    let timer = null;
+    return function (text) {
+        const els = [document.getElementById(mainId)];
+        const win = getStatusWindow();
+        if (win) els.push(win.document.getElementById(popupId));
+        for (const el of els.filter(Boolean)) {
+            el.innerText = text;
+            el.style.display = 'block';
+        }
+        if (timer) clearTimeout(timer);
+        timer = setTimeout(() => {
+            for (const el of els.filter(Boolean)) el.style.display = 'none';
+        }, TOAST_MS);
+    };
 }
+
+/** 警告提示（紅色，例如平台被隊友覆蓋） */
+const showToast = createFlashMessage('toast', 'pip-toast');
+/** 語音執行結果提示（中性色） */
+const showVoiceToast = createFlashMessage('voice-toast', 'pip-voice-toast');
 
 function shortcutBubbleElements() {
     const els = [document.getElementById('shortcut-bubble')];
@@ -399,7 +408,13 @@ const STATUS_WINDOW_SIZE = { width: 300, height: 520 };
 
 const STATUS_WINDOW_CSS = `
     body { background: #0f172a; color: white; font-family: sans-serif; padding: 10px; margin: 0; overflow: hidden; }
-    h3 { font-size: 14px; margin: 0 0 10px 0; color: #38bdf8; text-align: center; }
+    h3 { font-size: 14px; margin: 0 0 10px 0; color: #38bdf8; text-align: center; display: flex; align-items: center; justify-content: center; gap: 8px; }
+    .pip-voice { font-size: 11px; font-weight: normal; color: #64748b; border: 1px solid #475569; border-radius: 10px; padding: 1px 6px; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; }
+    .pip-voice.hidden { display: none; }
+    .pip-voice.on { color: #fca5a5; border-color: #ef4444; }
+    .pip-voice .rec-dot { width: 7px; height: 7px; border-radius: 50%; background: #64748b; }
+    .pip-voice.on .rec-dot { background: #ef4444; animation: rec-blink 1s infinite; }
+    @keyframes rec-blink { 50% { opacity: 0.2; } }
     .pip-controls { display: flex; gap: 4px; justify-content: center; margin-bottom: 10px; }
     .p-col { display: flex; flex-direction: column; align-items: center; gap: 2px; }
     .p-btn { padding: 2px 6px; border-radius: 4px; border: 1px solid; background: transparent; color: white; cursor: pointer; font-size: 12px; transition: background 0.2s; }
@@ -423,6 +438,8 @@ const STATUS_WINDOW_CSS = `
     .row-label.row-conflict { color: #f87171; font-weight: bold; }
     .pip-toast { display: none; background: rgba(248, 113, 113, 0.95); color: white; padding: 8px; border-radius: 8px;
         font-weight: bold; font-size: 12px; text-align: center; margin-top: 10px; }
+    .pip-voice-toast { display: none; background: rgba(51, 65, 85, 0.95); color: #e2e8f0; border: 1px solid #38bdf8; padding: 8px; border-radius: 8px;
+        font-size: 12px; text-align: center; margin-top: 10px; }
     .pip-bubble { display: none; background: rgba(56, 189, 248, 0.95); color: #0f172a; padding: 10px; border-radius: 8px;
         font-weight: bold; font-size: 14px; text-align: center; margin-top: 10px; box-shadow: 0 4px 10px rgba(56, 189, 248, 0.4); }
 `;
@@ -468,7 +485,12 @@ function setupStatusWindow(win) {
     doc.head.appendChild(style);
 
     const title = doc.createElement('h3');
-    title.innerText = "懸浮視窗";
+    const voiceIndicator = doc.createElement('span');
+    voiceIndicator.id = "pip-voice";
+    voiceIndicator.className = "pip-voice";
+    voiceIndicator.title = "語音輸入（點擊或按 V 開關）";
+    voiceIndicator.onclick = () => toggleVoice(win);
+    title.append(doc.createTextNode("懸浮視窗"), voiceIndicator);
 
     const controls = doc.createElement('div');
     controls.className = "pip-controls";
@@ -506,7 +528,11 @@ function setupStatusWindow(win) {
     toast.id = "pip-toast";
     toast.className = "pip-toast";
 
-    doc.body.replaceChildren(title, controls, grid, bubble, toast);
+    const voiceToast = doc.createElement('div');
+    voiceToast.id = "pip-voice-toast";
+    voiceToast.className = "pip-voice-toast";
+
+    doc.body.replaceChildren(title, controls, grid, bubble, voiceToast, toast);
 
     win.addEventListener('keydown', createShortcutHandler(win));
     win.addEventListener('pagehide', () => {
@@ -515,6 +541,7 @@ function setupStatusWindow(win) {
 
     syncPopupColors();
     syncPopupControls();
+    syncPopupVoice();
     refreshStatusWindow();
 }
 

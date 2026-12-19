@@ -343,6 +343,188 @@
         return cellIndex(shortcutLayer(layerDigit), platformDigit);
     }
 
+    // --- 語音指令 ---
+
+    // 數字詞（不做「十一 = 11」的十進位換算：「十」就是 10 這個 token）
+    const VOICE_NUMBER_WORDS = {
+        '一': 1, '壹': 1, '幺': 1, '么': 1,
+        '二': 2, '兩': 2, '两': 2, '貳': 2, '贰': 2,
+        '三': 3, '參': 3, '参': 3, '叁': 3,
+        '四': 4, '肆': 4,
+        '五': 5, '六': 6, '七': 7, '八': 8, '九': 9,
+        '十': 10, '拾': 10,
+        'one': 1, 'won': 1,
+        'two': 2, 'to': 2, 'too': 2,
+        'three': 3, 'tree': 3,
+        'four': 4, 'for': 4, 'fore': 4,
+        'five': 5, 'six': 6, 'seven': 7, 'eight': 8, 'nine': 9,
+        'ten': 10
+    };
+
+    // 動作詞（同音字一併收錄）
+    const VOICE_ACTION_WORDS = {
+        '叉': 'x', '差': 'x', '插': 'x', '岔': 'x', 'x': 'x', 'ex': 'x', 'cross': 'x',
+        '消': 'clear', '銷': 'clear', '销': 'clear', '宵': 'clear', '蕭': 'clear', '萧': 'clear',
+        '取消': 'clear', '清除': 'clear', 'clear': 'clear', 'cancel': 'clear', 'delete': 'clear'
+    };
+
+    // 可省略的修飾字，視為分隔符號（長的放前面）
+    const VOICE_FILLERS = ['平台', '第', '層', '层', '號', '号', '格'];
+
+    // 中文多字詞（需優先於單字比對），由長到短
+    const VOICE_CJK_PHRASES = Object.keys({ ...VOICE_NUMBER_WORDS, ...VOICE_ACTION_WORDS })
+        .filter(w => !/^[a-z]+$/.test(w))
+        .sort((a, b) => b.length - a.length);
+
+    /** 正規化：全形轉半形、轉小寫、標點與修飾字改為空白 */
+    function normalizeVoiceText(text) {
+        let s = String(text).normalize('NFKC').toLowerCase();
+        for (const w of VOICE_FILLERS) s = s.split(w).join(' ');
+        return s.replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+    }
+
+    /** 阿拉伯數字字串切成數字 token：「10」後接 1~4 或結尾視為 10，其餘逐位切開 */
+    function splitDigitRun(run) {
+        const nums = [];
+        for (let i = 0; i < run.length; i++) {
+            const next = run[i + 2];
+            if (run[i] === '1' && run[i + 1] === '0' && (next === undefined || /[1-4]/.test(next))) {
+                nums.push(10);
+                i++;
+            } else {
+                nums.push(Number(run[i]));
+            }
+        }
+        return nums;
+    }
+
+    /** 斷詞：回傳 token 陣列，遇到無法辨識的字回傳 { error } */
+    function tokenizeVoice(text) {
+        const s = normalizeVoiceText(text);
+        const tokens = [];
+        let i = 0;
+        while (i < s.length) {
+            const ch = s[i];
+            if (ch === ' ') { i++; continue; }
+
+            if (/[0-9]/.test(ch)) {
+                const run = s.slice(i).match(/^[0-9]+/)[0];
+                for (const n of splitDigitRun(run)) tokens.push({ type: 'num', value: n });
+                i += run.length;
+                continue;
+            }
+
+            if (/[a-z]/.test(ch)) {
+                const word = s.slice(i).match(/^[a-z]+/)[0];
+                if (word in VOICE_NUMBER_WORDS) tokens.push({ type: 'num', value: VOICE_NUMBER_WORDS[word] });
+                else if (word in VOICE_ACTION_WORDS) tokens.push({ type: 'act', value: VOICE_ACTION_WORDS[word] });
+                else return { error: `不認得「${word}」` };
+                i += word.length;
+                continue;
+            }
+
+            const phrase = VOICE_CJK_PHRASES.find(w => s.startsWith(w, i));
+            if (!phrase) return { error: `不認得「${ch}」` };
+            if (phrase in VOICE_NUMBER_WORDS) tokens.push({ type: 'num', value: VOICE_NUMBER_WORDS[phrase] });
+            else tokens.push({ type: 'act', value: VOICE_ACTION_WORDS[phrase] });
+            i += phrase.length;
+        }
+        return { tokens };
+    }
+
+    /**
+     * 解析語音指令：「層數 平台 [動作]」可重複，例如「一一 二三 叉 三四」。
+     * 任何一處不合法就整句拒絕，避免誤標。
+     * @returns {{ ok: true, commands: { layer: number, platform: number, action: 'o'|'x'|'clear' }[] }
+     *         | { ok: false, reason: string }}
+     */
+    function parseVoiceCommand(transcript) {
+        const shown = String(transcript ?? '').trim();
+        const fail = (why) => ({ ok: false, reason: `無法辨識：${shown || '（空白）'}${why ? `（${why}）` : ''}` });
+
+        const { tokens, error } = tokenizeVoice(shown);
+        if (error) return fail(error);
+        if (tokens.length === 0) return fail('');
+
+        const commands = [];
+        let k = 0;
+        while (k < tokens.length) {
+            const layerTok = tokens[k];
+            const platformTok = tokens[k + 1];
+            if (layerTok.type !== 'num') return fail('動作前面要先說層數與平台');
+            if (layerTok.value < 1 || layerTok.value > LAYERS) return fail(`層數必須是 1～${LAYERS}`);
+            if (!platformTok) return fail('缺少平台');
+            if (platformTok.type !== 'num') return fail('動作前面要先說層數與平台');
+            if (platformTok.value < 1 || platformTok.value > PLATFORMS) return fail(`平台必須是 1～${PLATFORMS}`);
+            k += 2;
+
+            let action = 'o';
+            if (tokens[k] && tokens[k].type === 'act') {
+                action = tokens[k].value;
+                k++;
+            }
+            commands.push({ layer: layerTok.value, platform: platformTok.value, action });
+        }
+        return { ok: true, commands };
+    }
+
+    /**
+     * 喚醒詞：text 以 word 開頭（忽略大小寫、全半形、空白與標點）則回傳去掉喚醒詞後的文字，否則回傳 null。
+     */
+    function stripWakeWord(text, word) {
+        const isSkippable = ch => !/[\p{L}\p{N}]/u.test(ch);
+        const t = String(text ?? '').normalize('NFKC').toLowerCase();
+        const w = [...String(word ?? '').normalize('NFKC').toLowerCase()].filter(ch => !isSkippable(ch));
+        if (w.length === 0) return null;
+        let i = 0;
+        for (const ch of w) {
+            while (i < t.length && isSkippable(t[i])) i++;
+            if (t[i] !== ch) return null;
+            i++;
+        }
+        return t.slice(i).replace(/^[^\p{L}\p{N}]+/u, '');
+    }
+
+    /**
+     * 語音專用的直接寫入（不確認、結果與執行次數無關）。
+     * - 'o'    ：設為 player 的正解，清除該格所有 X，並維持同層唯一（可覆蓋他人）
+     * - 'x'    ：清除該格正解（不論是誰的），設定 player 的 X
+     * - 'clear'：清除 player 在該格的正解與 X，他人標記不動
+     * @returns {{ changed: boolean, overwrote: number|null }} overwrote 為被覆蓋正解的其他玩家
+     */
+    function applyVoiceMark(state, index, player, action) {
+        const none = { changed: false, overwrote: null };
+        if (!isValidIndex(index) || !isValidPlayer(player)) return none;
+
+        const rowStart = Math.floor(index / PLATFORMS) * PLATFORMS;
+        const snapshot = () => [...state.roomData.slice(rowStart, rowStart + PLATFORMS), state.xMarkData[index]].join();
+        const before = snapshot();
+        const owner = state.roomData[index];
+        const bit = playerBit(player);
+        let overwrote = null;
+
+        switch (action) {
+            case 'o':
+                if (owner !== EMPTY && owner !== player) overwrote = owner;
+                state.roomData[index] = player;
+                state.xMarkData[index] = 0;
+                enforceOnePerRow(state, index, player);
+                break;
+            case 'x':
+                if (owner !== EMPTY && owner !== player) overwrote = owner;
+                state.roomData[index] = EMPTY;
+                state.xMarkData[index] |= bit;
+                break;
+            case 'clear':
+                if (owner === player) state.roomData[index] = EMPTY;
+                state.xMarkData[index] &= ~bit;
+                break;
+            default:
+                return none;
+        }
+        return { changed: snapshot() !== before, overwrote };
+    }
+
     // --- 房號 ---
 
     /** 只保留英數字與 - */
@@ -360,6 +542,7 @@
         getPlayerPath, formatPath,
         analyzeRow, analyzeBoard, getPlayerRoute, routeProgress, findOverwrites,
         shortcutLayer, shortcutIndex,
+        parseVoiceCommand, stripWakeWord, applyVoiceMark,
         filterRoomCode
     };
 });

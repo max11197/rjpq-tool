@@ -1,0 +1,532 @@
+/* =========================================================
+   語音輸入（Web Speech API）
+   說「一一」「十三 叉」「二四 消」等指令，直接寫入本機選取的玩家。
+   只在本機辨識、只寫入 selectedColor，再透過 sendToRoom 同步。
+   ========================================================= */
+
+const SpeechRecognitionImpl = window.SpeechRecognition || window.webkitSpeechRecognition;
+const VOICE_SUPPORTED = !!SpeechRecognitionImpl;
+const VOICE_UNSUPPORTED_MSG = "此瀏覽器不支援語音辨識，請使用 Chrome 或 Edge";
+
+const VOICE_STORAGE = {
+    lang: 'rjpq.voiceLang',
+    delay: 'rjpq.voiceDelay',
+    threshold: 'rjpq.voiceThreshold',
+    wakeWord: 'rjpq.voiceWakeWord',
+    debug: 'rjpq.voiceDebug'
+};
+const VOICE_DELAY_RANGE = { min: 300, max: 3000, default: 800 };
+const VOICE_THRESHOLD_RANGE = { min: 0, max: 100, default: 25 }; // 0 = 關閉音量門檻
+const VOICE_RESTART_MS = 300;
+const VOICE_NETWORK_RETRY_MAX = 5;
+const VOICE_LEVEL_HISTORY_MS = 10000;
+const VOICE_ONSET_MARGIN_MS = 1500; // 第一個辨識結果之前多少時間內的音量也算進這句話
+const VOICE_METER_STALE_MS = 1000;  // 超過這段時間沒收到音量，視為音量偵測未運作
+const ACTION_LABELS = { o: 'O', x: 'X', clear: '清除' };
+
+const voiceSettings = loadVoiceSettings();
+
+let voiceEnabled = false;
+let recognition = null;
+let voiceRestartTimer = null;
+let voiceNetworkRetries = 0;
+let voiceNextRestartMs = VOICE_RESTART_MS;
+
+// 輸入延遲：停頓 voiceDelay 毫秒才執行緩衝區
+let voiceBuffer = "";
+let voiceInterim = "";
+let voiceDeadline = 0;     // 0 = 沒有等待中的緩衝
+let voiceFlushTimer = null;
+let voiceUtteranceStart = 0;
+let voiceLastFlushAt = 0;
+
+// 音量偵測
+let voiceMeter = null;     // { stream, ctx }
+let voiceLevel = 0;        // 最新音量 0~100
+let voiceLevelAt = 0;      // 最近一次收到音量的時間
+const voiceLevelHistory = []; // [時間, 音量]
+
+/* ---------- 設定 ---------- */
+
+function loadVoiceSettings() {
+    const num = (key, range) => {
+        const v = Number(localStorage.getItem(key));
+        return localStorage.getItem(key) !== null && Number.isFinite(v)
+            ? Math.min(range.max, Math.max(range.min, v)) : range.default;
+    };
+    let wake = { enabled: false, word: "標記" };
+    try {
+        const saved = JSON.parse(localStorage.getItem(VOICE_STORAGE.wakeWord));
+        if (saved && typeof saved === 'object') wake = { enabled: !!saved.enabled, word: String(saved.word ?? "") };
+    } catch (e) { /* 使用預設值 */ }
+    return {
+        lang: localStorage.getItem(VOICE_STORAGE.lang) === 'en-US' ? 'en-US' : 'zh-TW',
+        delay: num(VOICE_STORAGE.delay, VOICE_DELAY_RANGE),
+        threshold: num(VOICE_STORAGE.threshold, VOICE_THRESHOLD_RANGE),
+        wake
+    };
+}
+
+function saveVoiceSettings() {
+    localStorage.setItem(VOICE_STORAGE.lang, voiceSettings.lang);
+    localStorage.setItem(VOICE_STORAGE.delay, String(voiceSettings.delay));
+    localStorage.setItem(VOICE_STORAGE.threshold, String(voiceSettings.threshold));
+    localStorage.setItem(VOICE_STORAGE.wakeWord, JSON.stringify(voiceSettings.wake));
+}
+
+function setVoiceLang(lang) {
+    voiceSettings.lang = lang === 'en-US' ? 'en-US' : 'zh-TW';
+    saveVoiceSettings();
+    // 辨識中則重新開始，onend 會以新語言自動 start()
+    if (voiceEnabled && recognition) {
+        recognition.lang = voiceSettings.lang;
+        try { recognition.abort(); } catch (e) { /* 忽略 */ }
+    }
+}
+
+/** 由滑桿或數字欄位設定延遲／門檻，並同步另一個輸入元件 */
+function setVoiceDelay(value) {
+    voiceSettings.delay = clampSetting(value, VOICE_DELAY_RANGE);
+    saveVoiceSettings();
+    syncVoiceSettingInputs();
+}
+
+function setVoiceThreshold(value) {
+    voiceSettings.threshold = clampSetting(value, VOICE_THRESHOLD_RANGE);
+    saveVoiceSettings();
+    syncVoiceSettingInputs();
+}
+
+function clampSetting(value, range) {
+    const v = Math.round(Number(value));
+    return Number.isFinite(v) ? Math.min(range.max, Math.max(range.min, v)) : range.default;
+}
+
+function setVoiceWakeWord(enabled, word) {
+    voiceSettings.wake = { enabled: !!enabled, word: String(word ?? "").trim() };
+    saveVoiceSettings();
+}
+
+function isVoiceDebug() {
+    return !!localStorage.getItem(VOICE_STORAGE.debug);
+}
+
+/* ---------- 開關 ---------- */
+
+function toggleVoice(win = window) {
+    if (voiceEnabled) stopVoice();
+    else startVoice(win);
+}
+
+function startVoice(win = window) {
+    if (isObserver || voiceEnabled) return;
+    if (!VOICE_SUPPORTED) {
+        win.alert(VOICE_UNSUPPORTED_MSG);
+        return;
+    }
+    if (selectedColor === -1) {
+        win.alert("請先選擇一個玩家位置");
+        return;
+    }
+
+    voiceEnabled = true;
+    voiceNetworkRetries = 0;
+    voiceNextRestartMs = VOICE_RESTART_MS;
+    resetVoiceBuffer();
+    startRecognition();
+    startVoiceMeter();
+    setVoiceStatus("🎤 收音中，請說出指令（例如「一一」「十三 叉」）", "listening");
+    renderVoiceUI();
+}
+
+function stopVoice(statusText = "語音輸入已關閉", statusKind = "") {
+    voiceEnabled = false;
+    if (voiceRestartTimer) clearTimeout(voiceRestartTimer);
+    voiceRestartTimer = null;
+    if (recognition) {
+        const rec = recognition;
+        recognition = null; // 先清除參照，避免 onend 自動重啟
+        try { rec.abort(); } catch (e) { /* 忽略 */ }
+    }
+    stopVoiceMeter();
+    resetVoiceBuffer();
+    setVoiceStatus(statusText, statusKind);
+    renderVoiceUI();
+}
+
+/* ---------- 辨識 ---------- */
+
+function startRecognition() {
+    const rec = new SpeechRecognitionImpl();
+    rec.continuous = true;
+    rec.interimResults = true;
+    rec.lang = voiceSettings.lang;
+    rec.onresult = (e) => { if (rec === recognition) handleVoiceResult(e); };
+    rec.onerror = (e) => { if (rec === recognition) handleVoiceError(e); };
+    rec.onend = () => { if (rec === recognition) handleVoiceEnd(); };
+    recognition = rec;
+    try {
+        rec.start();
+    } catch (e) {
+        console.warn("語音辨識啟動失敗", e);
+        scheduleRecognitionRestart();
+    }
+}
+
+function handleVoiceResult(e) {
+    voiceNetworkRetries = 0;
+    voiceNextRestartMs = VOICE_RESTART_MS;
+
+    let interim = "";
+    for (let i = e.resultIndex; i < e.results.length; i++) {
+        const result = e.results[i];
+        const transcript = result[0].transcript;
+        if (result.isFinal) {
+            if (isVoiceDebug()) console.log("[voice] final:", JSON.stringify(transcript), "confidence:", result[0].confidence);
+            voiceBuffer += transcript + " ";
+        } else {
+            interim += transcript;
+        }
+    }
+    voiceInterim = interim;
+
+    // 任何結果（interim 或 final）都重新計時
+    const now = Date.now();
+    if (!voiceDeadline) voiceUtteranceStart = now;
+    voiceDeadline = now + voiceSettings.delay;
+    if (voiceFlushTimer) clearTimeout(voiceFlushTimer);
+    voiceFlushTimer = setTimeout(checkVoiceFlush, voiceSettings.delay);
+
+    const pending = (voiceBuffer + voiceInterim).trim();
+    if (pending) setVoiceStatus(`⏳ ${pending}…`, "pending");
+}
+
+function handleVoiceError(e) {
+    switch (e.error) {
+        case 'not-allowed':
+        case 'service-not-allowed':
+            stopVoice("❌ 無法使用麥克風：請允許麥克風權限，並以 https 或 localhost 開啟本頁", "error");
+            showVoiceToast("🎤 無法使用麥克風，請允許權限並以 https 或 localhost 開啟");
+            break;
+        case 'audio-capture':
+            stopVoice("❌ 找不到麥克風", "error");
+            break;
+        case 'language-not-supported':
+            stopVoice("❌ 瀏覽器不支援此辨識語言", "error");
+            break;
+        case 'network':
+            voiceNetworkRetries++;
+            if (voiceNetworkRetries > VOICE_NETWORK_RETRY_MAX) {
+                stopVoice("❌ 語音辨識需要網路連線，重試多次仍失敗，已關閉", "error");
+                return;
+            }
+            voiceNextRestartMs = 1000 * 2 ** (voiceNetworkRetries - 1);
+            setVoiceStatus(`⚠ 語音辨識需要網路連線，${voiceNextRestartMs / 1000} 秒後重試（${voiceNetworkRetries}/${VOICE_NETWORK_RETRY_MAX}）`, "error");
+            break;
+        // no-speech / aborted：交給 onend 自動重新開始
+    }
+}
+
+/** 瀏覽器約每分鐘或靜音一段時間會自動停止辨識，使用者未關閉就重新開始 */
+function handleVoiceEnd() {
+    if (!voiceEnabled) return;
+    scheduleRecognitionRestart();
+}
+
+function scheduleRecognitionRestart() {
+    if (voiceRestartTimer) clearTimeout(voiceRestartTimer);
+    const delay = voiceNextRestartMs;
+    voiceNextRestartMs = VOICE_RESTART_MS;
+    voiceRestartTimer = setTimeout(() => {
+        voiceRestartTimer = null;
+        if (!voiceEnabled || !recognition) return;
+        recognition.lang = voiceSettings.lang;
+        try {
+            recognition.start();
+        } catch (e) {
+            // 仍在執行中（InvalidStateError）則等下一次 onend
+            if (e.name !== 'InvalidStateError') console.warn("語音辨識重新開始失敗", e);
+        }
+    }, delay);
+}
+
+/* ---------- 輸入延遲與執行 ---------- */
+
+function resetVoiceBuffer() {
+    voiceBuffer = "";
+    voiceInterim = "";
+    voiceDeadline = 0;
+    if (voiceFlushTimer) clearTimeout(voiceFlushTimer);
+    voiceFlushTimer = null;
+}
+
+/** 到期就執行；背景分頁的計時器可能被延後，因此音量取樣時也會呼叫 */
+function checkVoiceFlush() {
+    if (!voiceDeadline) return;
+    const remain = voiceDeadline - Date.now();
+    if (remain > 5) {
+        if (voiceFlushTimer) clearTimeout(voiceFlushTimer);
+        voiceFlushTimer = setTimeout(checkVoiceFlush, remain);
+        return;
+    }
+    if (!voiceBuffer.trim()) return; // 只有 interim，等 final 到了會再計時
+    flushVoiceBuffer();
+}
+
+function flushVoiceBuffer() {
+    const text = voiceBuffer.trim();
+    const now = Date.now();
+    const since = Math.max(voiceLastFlushAt, voiceUtteranceStart - VOICE_ONSET_MARGIN_MS);
+    const peak = voicePeakSince(since);
+    voiceLastFlushAt = now;
+    resetVoiceBuffer();
+    if (!text || !voiceEnabled) return;
+
+    if (voiceSettings.threshold > 0 && isVoiceMeterLive() && peak < voiceSettings.threshold) {
+        setVoiceStatus(`🔇 音量過低已忽略（可能是其他人的聲音）：${text}`, "ignored");
+        showVoiceToast("🔇 音量過低已忽略（可能是其他人的聲音）");
+        return;
+    }
+
+    let commandText = text;
+    if (voiceSettings.wake.enabled && voiceSettings.wake.word) {
+        commandText = RJPQ.stripWakeWord(text, voiceSettings.wake.word);
+        if (commandText === null) {
+            setVoiceStatus(`未以喚醒詞「${voiceSettings.wake.word}」開頭，已忽略：${text}`, "ignored");
+            return;
+        }
+    }
+
+    executeVoiceCommand(commandText);
+}
+
+/** 解析並套用一句話；回傳是否成功解析 */
+function executeVoiceCommand(text) {
+    if (isObserver || selectedColor === -1) return false;
+
+    const parsed = RJPQ.parseVoiceCommand(text);
+    if (!parsed.ok) {
+        setVoiceStatus(`🎤 ${parsed.reason}`, "error");
+        showVoiceToast(`🎤 ${parsed.reason}`);
+        return false;
+    }
+
+    const player = selectedColor;
+    const state = { roomData, xMarkData };
+    const changed = new Set();
+    const parts = parsed.commands.map(({ layer, platform, action }) => {
+        const index = RJPQ.cellIndex(layer, platform);
+        const { changed: didChange, overwrote } = RJPQ.applyVoiceMark(state, index, player, action);
+        if (didChange) changed.add(index);
+        return `第${layer}層${platform}號 ${ACTION_LABELS[action]}` +
+            (overwrote !== null ? `（覆蓋玩家 ${overwrote + 1}）` : "");
+    });
+
+    renderPlatforms();
+    for (const index of changed) {
+        sendToRoom({ type: 'UPDATE', index, value: roomData[index], xValue: xMarkData[index] });
+    }
+
+    const summary = `🎤 ${parts.join("、")}`;
+    setVoiceStatus(`✓ ${summary}`, "ok");
+    showVoiceToast(summary);
+    return true;
+}
+
+/* ---------- 音量門檻 ---------- */
+
+// AudioWorklet 在音訊執行緒運作，背景分頁也不會被節流
+const LEVEL_WORKLET_SRC = `
+class RjpqLevelProcessor extends AudioWorkletProcessor {
+    constructor() { super(); this.peak = 0; this.frames = 0; }
+    process(inputs) {
+        const ch = inputs[0] && inputs[0][0];
+        if (ch) {
+            let sum = 0;
+            for (let i = 0; i < ch.length; i++) sum += ch[i] * ch[i];
+            const rms = Math.sqrt(sum / ch.length);
+            if (rms > this.peak) this.peak = rms;
+        }
+        this.frames += 128;
+        if (this.frames >= sampleRate / 20) {
+            this.port.postMessage(this.peak);
+            this.peak = 0;
+            this.frames = 0;
+        }
+        return true;
+    }
+}
+registerProcessor('rjpq-level', RjpqLevelProcessor);
+`;
+
+async function startVoiceMeter() {
+    if (voiceMeter) return;
+    const meter = { stream: null, ctx: null };
+    voiceMeter = meter;
+    try {
+        meter.stream = await navigator.mediaDevices.getUserMedia({
+            audio: { echoCancellation: true, noiseSuppression: true }
+        });
+        if (voiceMeter !== meter) throw new Error("cancelled");
+
+        meter.ctx = new AudioContext();
+        const url = URL.createObjectURL(new Blob([LEVEL_WORKLET_SRC], { type: 'application/javascript' }));
+        await meter.ctx.audioWorklet.addModule(url);
+        URL.revokeObjectURL(url);
+        if (voiceMeter !== meter) throw new Error("cancelled");
+
+        const source = meter.ctx.createMediaStreamSource(meter.stream);
+        const node = new AudioWorkletNode(meter.ctx, 'rjpq-level');
+        const mute = meter.ctx.createGain();
+        mute.gain.value = 0;
+        source.connect(node).connect(mute).connect(meter.ctx.destination);
+        node.port.onmessage = (e) => onVoiceLevel(rmsToLevel(e.data));
+        if (meter.ctx.state !== 'running') await meter.ctx.resume().catch(() => { });
+    } catch (e) {
+        if (e.message === "cancelled") {
+            closeVoiceMeter(meter);
+            return;
+        }
+        console.warn("無法啟動音量偵測，音量門檻停用", e);
+        if (voiceMeter === meter) {
+            closeVoiceMeter(meter);
+            voiceMeter = null;
+            setVoiceStatus("⚠ 無法啟動音量偵測，本次不套用音量門檻", "error");
+        }
+    }
+}
+
+function stopVoiceMeter() {
+    if (voiceMeter) closeVoiceMeter(voiceMeter);
+    voiceMeter = null;
+    voiceLevel = 0;
+    voiceLevelAt = 0;
+    voiceLevelHistory.length = 0;
+    renderVoiceLevel();
+}
+
+function closeVoiceMeter(meter) {
+    if (meter.stream) meter.stream.getTracks().forEach(t => t.stop());
+    if (meter.ctx && meter.ctx.state !== 'closed') meter.ctx.close().catch(() => { });
+}
+
+/** RMS → 0~100（-60 dB 以下為 0，0 dB 為 100） */
+function rmsToLevel(rms) {
+    if (!(rms > 0)) return 0;
+    const db = 20 * Math.log10(rms);
+    return Math.max(0, Math.min(100, Math.round((db + 60) / 60 * 100)));
+}
+
+/** 每次取得音量時呼叫（約每 50ms） */
+function onVoiceLevel(level) {
+    const now = Date.now();
+    voiceLevel = level;
+    voiceLevelAt = now;
+    voiceLevelHistory.push([now, level]);
+    while (voiceLevelHistory.length && voiceLevelHistory[0][0] < now - VOICE_LEVEL_HISTORY_MS) {
+        voiceLevelHistory.shift();
+    }
+    renderVoiceLevel();
+    if (voiceDeadline && now >= voiceDeadline) checkVoiceFlush();
+}
+
+function isVoiceMeterLive() {
+    return !!voiceMeter && Date.now() - voiceLevelAt < VOICE_METER_STALE_MS;
+}
+
+function voicePeakSince(since) {
+    let peak = 0;
+    for (const [t, level] of voiceLevelHistory) {
+        if (t >= since && level > peak) peak = level;
+    }
+    return peak;
+}
+
+/* ---------- 介面 ---------- */
+
+let voiceStatusText = "";
+let voiceStatusKind = "";
+
+function setVoiceStatus(text, kind = "") {
+    voiceStatusText = text;
+    voiceStatusKind = kind;
+    const el = document.getElementById('voice-status');
+    if (!el) return;
+    el.innerText = text;
+    el.className = "voice-status" + (kind ? " " + kind : "");
+}
+
+function renderVoiceUI() {
+    const btn = document.getElementById('btnVoice');
+    if (btn) {
+        btn.classList.toggle('recording', voiceEnabled);
+        btn.querySelector('.voice-btn-text').innerText = voiceEnabled ? "收音中 (V)" : "語音輸入 (V)";
+    }
+    const bar = document.getElementById('voice-controls');
+    if (bar) bar.classList.toggle('active', voiceEnabled);
+    syncPopupVoice();
+}
+
+function renderVoiceLevel() {
+    const bar = document.getElementById('voiceLevelBar');
+    if (!bar) return;
+    bar.style.width = `${voiceLevel}%`;
+    bar.classList.toggle('above', voiceSettings.threshold > 0 && voiceLevel >= voiceSettings.threshold);
+}
+
+function syncVoiceSettingInputs() {
+    const set = (id, v) => { const el = document.getElementById(id); if (el && el.value !== String(v)) el.value = v; };
+    set('voiceLang', voiceSettings.lang);
+    set('voiceDelayRange', voiceSettings.delay);
+    set('voiceDelayInput', voiceSettings.delay);
+    set('voiceThresholdRange', voiceSettings.threshold);
+    set('voiceThresholdInput', voiceSettings.threshold);
+    const mark = document.getElementById('voiceThresholdMark');
+    if (mark) {
+        mark.style.left = `${voiceSettings.threshold}%`;
+        mark.style.display = voiceSettings.threshold > 0 ? 'block' : 'none';
+    }
+    renderVoiceLevel();
+}
+
+/** 懸浮視窗標題旁的收音指示 */
+function syncPopupVoice() {
+    const win = getStatusWindow();
+    if (!win) return;
+    const el = win.document.getElementById('pip-voice');
+    if (!el) return;
+    el.classList.toggle('hidden', !VOICE_SUPPORTED || isObserver);
+    el.classList.toggle('on', voiceEnabled);
+    el.replaceChildren();
+    const dot = win.document.createElement('span');
+    dot.className = 'rec-dot';
+    el.append(dot, win.document.createTextNode(voiceEnabled ? "🎤 收音中" : "🎤 關"));
+}
+
+function initVoiceUI() {
+    const bar = document.getElementById('voice-controls');
+    if (!bar) return;
+
+    const wakeChk = document.getElementById('voiceWakeEnabled');
+    const wakeInput = document.getElementById('voiceWakeWord');
+    wakeChk.checked = voiceSettings.wake.enabled;
+    wakeInput.value = voiceSettings.wake.word;
+    const updateWake = () => setVoiceWakeWord(wakeChk.checked, wakeInput.value);
+    wakeChk.addEventListener('change', updateWake);
+    wakeInput.addEventListener('input', updateWake);
+
+    syncVoiceSettingInputs();
+
+    if (!VOICE_SUPPORTED) {
+        const btn = document.getElementById('btnVoice');
+        btn.disabled = true;
+        btn.title = VOICE_UNSUPPORTED_MSG;
+        bar.title = VOICE_UNSUPPORTED_MSG;
+        setVoiceStatus(VOICE_UNSUPPORTED_MSG, "error");
+    } else {
+        setVoiceStatus("選好玩家後按「語音輸入」或 V 鍵開始；建議戴耳機，避免收到隊友的聲音");
+    }
+    renderVoiceUI();
+}
+
+initVoiceUI();
