@@ -401,201 +401,169 @@ describe('findOverwrites', () => {
     });
 });
 
-describe('語音指令 parseVoiceCommand', () => {
-    const cmd = (layer, platform, action = 'o') => ({ layer, platform, action });
+describe('語音答案 parseVoiceAnswers', () => {
     const cases = [
-        [['一一', '11', 'one one', '１１', '一 一', '1, 1'], [cmd(1, 1)]],
-        [['十一', '101', 'ten one', '第十層一號', '10層1', '10 1', '十層一', '零一', '01', '0 1', '〇一', 'zero one'], [cmd(10, 1)]],
-        [['十四', '104', 'Ten Four', '零四', '04'], [cmd(10, 4)]],
-        [['零二 叉 03 消', '02x 03 取消'], [cmd(10, 2, 'x'), cmd(10, 3, 'clear')]],
-        [['一一 叉', '一一叉', '11 x', '11x', 'one one cross'], [cmd(1, 1, 'x')]],
-        [['一一 消', '11 取消', 'one one clear', '一一清除', '11 cancel'], [cmd(1, 1, 'clear')]],
-        [['一一 二三 叉 三四', '11 23x 34'], [cmd(1, 1), cmd(2, 3, 'x'), cmd(3, 4)]],
-        [['十四 消 九二', '104 消 92'], [cmd(10, 4, 'clear'), cmd(9, 2)]],
-        [['兩參', 'two three'], [cmd(2, 3)]],
-        [['1121'], [cmd(1, 1), cmd(2, 1)]],
-        [['第五層第二平台'], [cmd(5, 2)]]
+        [['一', '1', 'one', '１', '一號', '第一', '平台一'], [1]],
+        [['四', '4', 'four', '肆'], [4]],
+        [['二三', '23', '2, 3', 'two three', '兩 參'], [2, 3]],
+        [['1234', '一二三四'], [1, 2, 3, 4]],
+        [['11', '一一'], [1, 1]]
     ];
     for (const [inputs, expected] of cases) {
         for (const input of inputs) {
             test(`「${input}」`, () => {
-                assert.deepEqual(RJPQ.parseVoiceCommand(input), { ok: true, commands: expected });
+                assert.deepEqual(RJPQ.parseVoiceAnswers(input), { ok: true, platforms: expected });
             });
         }
     }
 
-    const rejects = ['一五', '一十', '一', '叉', '一一一', '你好', '', '   ', '一零', '00', '零', '一一 叉 叉', '二十一', '11 hello', null];
+    const rejects = ['五', '0', '零', '10', '十', '一五', '叉', '消', '你好', '', '   ', null, 'hello'];
     for (const input of rejects) {
         test(`拒絕「${input}」`, () => {
-            const r = RJPQ.parseVoiceCommand(input);
+            const r = RJPQ.parseVoiceAnswers(input);
             assert.equal(r.ok, false);
             assert.match(r.reason, /^無法辨識：/);
         });
     }
 
-    test('Chrome 實測的轉換結果：「十一」→「11」只能視為第 1 層 1 號', () => {
-        assert.deepEqual(RJPQ.parseVoiceCommand('11').commands, [cmd(1, 1)]);
-        assert.deepEqual(RJPQ.parseVoiceCommand('14').commands, [cmd(1, 4)]);
-    });
-
-    test('拒絕訊息包含原文', () => {
-        assert.match(RJPQ.parseVoiceCommand('一五').reason, /一五/);
+    test('非 1～4 的數字回報原因', () => {
+        assert.match(RJPQ.parseVoiceAnswers('五').reason, /只接受 1～4/);
+        assert.match(RJPQ.parseVoiceAnswers('一五').reason, /一五/);
     });
 
     // 讀音比對：同音字只在 fuzzy 時接受
     const fuzzyCases = [
-        [['巴士', '吧是', '八事'], [cmd(8, 4)]],
-        [['一一 差', '11 查', '一一茶', '衣衣 插'], [cmd(1, 1, 'x')]],
-        [['11 小', '11笑', '一一 校', '一一 銷'], [cmd(1, 1, 'clear')]],
-        [['to tree', '兒山'], [cmd(2, 3)]],
-        [['酒衣 叉'], [cmd(9, 1, 'x')]],
-        [['舞山 小'], [cmd(5, 3, 'clear')]],
-        [['領一'], [cmd(10, 1)]],
-        [['另四'], [cmd(10, 4)]]
+        [['衣', '依', 'won'], [1]],
+        [['兒', '耳', 'to', 'too'], [2]],
+        [['山', '衫', 'tree'], [3]],
+        [['是', '士', '死', '事', 'for'], [4]],
+        [['衣山'], [1, 3]]
     ];
     for (const [inputs, expected] of fuzzyCases) {
         for (const input of inputs) {
             test(`讀音比對「${input}」`, () => {
-                assert.deepEqual(RJPQ.parseVoiceCommand(input, { fuzzy: true }), { ok: true, commands: expected });
-                assert.equal(RJPQ.parseVoiceCommand(input).ok, false, '嚴格比對不接受同音字');
+                assert.deepEqual(RJPQ.parseVoiceAnswers(input, { fuzzy: true }), { ok: true, platforms: expected });
+                assert.equal(RJPQ.parseVoiceAnswers(input).ok, false, '嚴格比對不接受同音字');
             });
         }
     }
 
-    test('讀音比對：s/sh 不分，二聲歸 10、其餘歸 4', () => {
-        assert.deepEqual(RJPQ.parseVoiceCommand('時一', { fuzzy: true }).commands, [cmd(10, 1)]);
-        assert.deepEqual(RJPQ.parseVoiceCommand('七是', { fuzzy: true }).commands, [cmd(7, 4)]);
-        assert.deepEqual(RJPQ.parseVoiceCommand('期死', { fuzzy: true }).commands, [cmd(7, 4)]);
-    });
-
-    test('讀音比對仍維持整句嚴格結構', () => {
-        assert.equal(RJPQ.parseVoiceCommand('你好', { fuzzy: true }).ok, false);
-        assert.equal(RJPQ.parseVoiceCommand('其實', { fuzzy: true }).ok, false, '7, 10 → 平台不合法');
+    test('讀音比對：s/sh 二聲歸 10，因此被拒絕；常見閒聊也被拒絕', () => {
+        assert.equal(RJPQ.parseVoiceAnswers('時', { fuzzy: true }).ok, false);
+        assert.equal(RJPQ.parseVoiceAnswers('就是', { fuzzy: true }).ok, false, '9 不是合法答案');
+        assert.equal(RJPQ.parseVoiceAnswers('巴士', { fuzzy: true }).ok, false, '8 不是合法答案');
+        assert.equal(RJPQ.parseVoiceAnswers('你好', { fuzzy: true }).ok, false);
     });
 });
 
-describe('語音候選 voiceCandidates / chooseVoiceCommand', () => {
-    const cmd = (layer, platform, action = 'o') => ({ layer, platform, action });
-
+describe('語音候選 voiceCandidates / chooseVoiceAnswer', () => {
     test('依名次總和排序組合多段候選', () => {
-        assert.deepEqual(RJPQ.voiceCandidates([['一一', '依依'], ['叉', '差']]),
-            ['一一 叉', '一一 差', '依依 叉', '依依 差']);
+        assert.deepEqual(RJPQ.voiceCandidates([['一', '衣'], ['三', '山']]), ['一 三', '一 山', '衣 三', '衣 山']);
         assert.deepEqual(RJPQ.voiceCandidates([['a']]), ['a']);
         assert.deepEqual(RJPQ.voiceCandidates([]), ['']);
     });
 
     test('去除重複並限制數量', () => {
-        assert.deepEqual(RJPQ.voiceCandidates([['11', '11 ']]), ['11']);
+        assert.deepEqual(RJPQ.voiceCandidates([['1', '1 ']]), ['1']);
         const many = RJPQ.voiceCandidates([['1', '2', '3', '4', '5'], ['1', '2', '3', '4', '5'], ['1', '2', '3', '4', '5']], 10);
         assert.equal(many.length, 10);
         assert.equal(many[0], '1 1 1');
     });
 
     test('先用嚴格比對試完所有候選，才用讀音比對', () => {
-        const r = RJPQ.chooseVoiceCommand(['巴士', '八四']);
-        assert.equal(r.ok, true);
-        assert.equal(r.text, '八四');
-        assert.equal(r.fuzzy, false);
-        assert.deepEqual(r.commands, [cmd(8, 4)]);
+        assert.deepEqual(RJPQ.chooseVoiceAnswer(['山', '三']), { ok: true, platforms: [3], text: '三', fuzzy: false });
+        assert.deepEqual(RJPQ.chooseVoiceAnswer(['山', '山嗎']), { ok: true, platforms: [3], text: '山', fuzzy: true });
     });
 
-    test('所有候選都只能靠讀音時採用讀音比對', () => {
-        const r = RJPQ.chooseVoiceCommand(['巴士', '巴是嗎']);
-        assert.deepEqual([r.ok, r.text, r.fuzzy], [true, '巴士', true]);
-    });
-
-    test('跳過無法解析的第一候選', () => {
-        const r = RJPQ.chooseVoiceCommand(['一五', '一四']);
-        assert.deepEqual([r.ok, r.text], [true, '一四']);
-    });
-
-    test('全部失敗時回傳第一候選的原因', () => {
-        const r = RJPQ.chooseVoiceCommand(['你好', '一五']);
+    test('跳過無法解析的第一候選；全部失敗時回傳第一候選的原因', () => {
+        assert.deepEqual(RJPQ.chooseVoiceAnswer(['五', '二']).platforms, [2]);
+        const r = RJPQ.chooseVoiceAnswer(['你好', '五']);
         assert.equal(r.ok, false);
         assert.match(r.reason, /你好/);
     });
 
     test('喚醒詞：排除沒以喚醒詞開頭的候選', () => {
-        const r = RJPQ.chooseVoiceCommand(['一一', '標記 一二'], { wakeWord: '標記' });
-        assert.deepEqual([r.ok, r.text, r.commands], [true, '標記 一二', [cmd(1, 2)]]);
-        const miss = RJPQ.chooseVoiceCommand(['一一'], { wakeWord: '標記' });
+        const r = RJPQ.chooseVoiceAnswer(['三', '標記 二'], { wakeWord: '標記' });
+        assert.deepEqual([r.ok, r.text, r.platforms], [true, '標記 二', [2]]);
+        const miss = RJPQ.chooseVoiceAnswer(['三'], { wakeWord: '標記' });
         assert.deepEqual([miss.ok, miss.wakeMissing], [false, true]);
     });
 });
 
-describe('語音寫入 applyVoiceMark', () => {
-    const i11 = RJPQ.cellIndex(1, 1);
+describe('語音依序填入 findAnswerLayer / applyVoiceAnswers', () => {
+    const set = (s, layer, platform, player) => { s.roomData[RJPQ.cellIndex(layer, platform)] = player; };
 
-    test('o：設為正解並清除該格 X、同層自己的其他正解', () => {
+    test('填入自己的下一個未知層（由第 1 層往上）', () => {
         const s = RJPQ.createBoard();
-        s.roomData[RJPQ.cellIndex(1, 3)] = P1;
-        s.xMarkData[i11] = 0b0110;
-        assert.deepEqual(RJPQ.applyVoiceMark(s, i11, P1, 'o'), { changed: true, overwrote: null });
-        assert.equal(at(s, 1, 1), P1);
-        assert.equal(at(s, 1, 3), EMPTY);
-        assert.equal(xAt(s, 1, 1), 0);
+        assert.deepEqual(RJPQ.findAnswerLayer(s, P1, 3), { layer: 1, confirmed: false });
+        set(s, 1, 2, P1); set(s, 2, 4, P1);
+        assert.deepEqual(RJPQ.findAnswerLayer(s, P1, 3), { layer: 3, confirmed: false });
+        assert.deepEqual(RJPQ.findAnswerLayer(s, P2, 3), { layer: 1, confirmed: false }, '各玩家各自計算');
     });
 
-    test('o：重複執行結果不變（不會變成取消）', () => {
+    test('中間有空層時先填最低的空層', () => {
         const s = RJPQ.createBoard();
-        RJPQ.applyVoiceMark(s, i11, P1, 'o');
-        assert.deepEqual(RJPQ.applyVoiceMark(s, i11, P1, 'o'), { changed: false, overwrote: null });
-        assert.equal(at(s, 1, 1), P1);
+        set(s, 1, 1, P1); set(s, 3, 1, P1);
+        assert.equal(RJPQ.findAnswerLayer(s, P1, 2).layer, 2);
     });
 
-    test('o：直接覆蓋他人正解並回報', () => {
+    test('推算層：答案相同視為確認，不同則跳過', () => {
         const s = RJPQ.createBoard();
-        s.roomData[i11] = P3;
-        assert.deepEqual(RJPQ.applyVoiceMark(s, i11, P1, 'o'), { changed: true, overwrote: P3 });
-        assert.equal(at(s, 1, 1), P1);
+        set(s, 1, 1, P2); set(s, 1, 2, P3); set(s, 1, 3, P4); // 第 1 層推算 P1 = 4 號
+        assert.deepEqual(RJPQ.findAnswerLayer(s, P1, 4), { layer: 1, confirmed: true });
+        assert.deepEqual(RJPQ.findAnswerLayer(s, P1, 2), { layer: 2, confirmed: false });
     });
 
-    test('x：清除任何人的正解並設定自己的 X，保留他人 X', () => {
+    test('全部已知回傳 null', () => {
         const s = RJPQ.createBoard();
-        s.roomData[i11] = P2;
-        s.xMarkData[i11] = 0b1000;
-        assert.deepEqual(RJPQ.applyVoiceMark(s, i11, P1, 'x'), { changed: true, overwrote: P2 });
-        assert.equal(at(s, 1, 1), EMPTY);
-        assert.equal(xAt(s, 1, 1), 0b1001);
-        assert.deepEqual(RJPQ.applyVoiceMark(s, i11, P1, 'x'), { changed: false, overwrote: null }, '重複執行不切換');
-        assert.equal(xAt(s, 1, 1), 0b1001);
+        for (let layer = 1; layer <= 10; layer++) set(s, layer, 1, P1);
+        assert.equal(RJPQ.findAnswerLayer(s, P1, 2), null);
     });
 
-    test('x：在自己的正解上打 X 不算覆蓋他人', () => {
+    test('applyVoiceAnswers 依序填入多個答案並回報', () => {
         const s = RJPQ.createBoard();
-        s.roomData[i11] = P1;
-        assert.deepEqual(RJPQ.applyVoiceMark(s, i11, P1, 'x'), { changed: true, overwrote: null });
-        assert.equal(at(s, 1, 1), EMPTY);
+        set(s, 1, 3, P1);
+        const { results, changed } = RJPQ.applyVoiceAnswers(s, P1, [2, 4]);
+        assert.deepEqual(results.map(r => [r.layer, r.platform]), [[2, 2], [3, 4]]);
+        assert.equal(at(s, 2, 2), P1);
+        assert.equal(at(s, 3, 4), P1);
+        assert.deepEqual(changed, [RJPQ.cellIndex(2, 2), RJPQ.cellIndex(3, 4)]);
     });
 
-    test('clear：只清除自己的正解與 X', () => {
+    test('直接覆蓋他人正解並清除該格 X', () => {
         const s = RJPQ.createBoard();
-        s.roomData[i11] = P1;
-        assert.deepEqual(RJPQ.applyVoiceMark(s, i11, P1, 'clear'), { changed: true, overwrote: null });
-        assert.equal(at(s, 1, 1), EMPTY);
-
-        s.xMarkData[i11] = 0b0011;
-        RJPQ.applyVoiceMark(s, i11, P1, 'clear');
-        assert.equal(xAt(s, 1, 1), 0b0010);
-
-        s.roomData[i11] = P2;
-        assert.deepEqual(RJPQ.applyVoiceMark(s, i11, P1, 'clear'), { changed: false, overwrote: null });
-        assert.equal(at(s, 1, 1), P2, '別人的正解不動');
+        set(s, 1, 2, P3);
+        s.xMarkData[RJPQ.cellIndex(1, 2)] = 0b0001;
+        const { results } = RJPQ.applyVoiceAnswers(s, P1, [2]);
+        assert.equal(results[0].overwrote, P3);
+        assert.equal(at(s, 1, 2), P1);
+        assert.equal(xAt(s, 1, 2), 0);
     });
 
-    test('非法參數不變動盤面', () => {
+    test('確認推算層會轉為正解', () => {
         const s = RJPQ.createBoard();
-        assert.deepEqual(RJPQ.applyVoiceMark(s, 40, P1, 'o'), { changed: false, overwrote: null });
-        assert.deepEqual(RJPQ.applyVoiceMark(s, 0, -1, 'o'), { changed: false, overwrote: null });
-        assert.deepEqual(RJPQ.applyVoiceMark(s, 0, P1, 'toggle'), { changed: false, overwrote: null });
-        assert.ok(s.roomData.every(v => v === EMPTY));
+        set(s, 1, 1, P2); set(s, 1, 2, P3); set(s, 1, 3, P4);
+        const { results } = RJPQ.applyVoiceAnswers(s, P1, [4]);
+        assert.deepEqual([results[0].layer, results[0].confirmed], [1, true]);
+        assert.equal(at(s, 1, 4), P1);
+    });
+
+    test('沒有未知層或非法輸入時不變動', () => {
+        const s = RJPQ.createBoard();
+        for (let layer = 1; layer <= 10; layer++) set(s, layer, 1, P1);
+        const before = [...s.roomData];
+        const { results, changed } = RJPQ.applyVoiceAnswers(s, P1, [2, 5]);
+        assert.deepEqual(results.map(r => r.layer), [null, null]);
+        assert.deepEqual(changed, []);
+        assert.deepEqual(s.roomData, before);
+        assert.deepEqual(RJPQ.applyVoiceAnswers(RJPQ.createBoard(), -1, [1]).changed, []);
     });
 });
 
 describe('喚醒詞 stripWakeWord', () => {
     test('以喚醒詞開頭時去掉喚醒詞', () => {
         assert.equal(RJPQ.stripWakeWord('標記一一', '標記'), '一一');
-        assert.equal(RJPQ.stripWakeWord('標記，一一 叉', '標記'), '一一 叉');
+        assert.equal(RJPQ.stripWakeWord('標記，三', '標記'), '三');
         assert.equal(RJPQ.stripWakeWord(' Mark one one', 'mark'), 'one one');
         assert.equal(RJPQ.stripWakeWord('hey tool 11', 'Hey, Tool'), '11');
     });

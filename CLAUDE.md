@@ -66,19 +66,19 @@
 
 ## 語音輸入（`voice.js`）
 
-- 指令格式「層數 平台 [動作]」，一句可多組：`一一`＝第 1 層 1 號 O、`一一 叉`＝X、`一一 消`＝清除自己的標記；第 10 層說 `零一`～`零四`（層數位置的 0 / 零 / 〇 / zero 視為 10，同快捷鍵）或 `十層一`、`ten one`（「十」就是 10 這個 token，**不做十一 = 11 的十進位換算**）。動作只作用於前一組；沒說動作就是 O，不看 X 模式勾選。
-- `RJPQ.parseVoiceCommand(text)` → `{ ok, commands: [{ layer, platform, action: 'o'|'x'|'clear' }] }` 或 `{ ok: false, reason }`。正式數字與動作詞在 `VOICE_NUMBER_WORDS` / `VOICE_ACTION_WORDS`（只放真正的數字字）；同音字在 `VOICE_SOUND_GROUPS`，只在 `parseVoiceCommand(text, { fuzzy: true })` 讀音比對時使用。`VOICE_SOUND_GROUPS` 由 `tools/gen_voice_sounds.py`（需 `pip install pypinyin`，只有產生時需要）從 Big5 常用字的主要讀音產生，寫在 `core.js` 的 `<voice-sounds:begin/end>` 標記之間，**不要手改**，要調規則改腳本再重跑；台灣口音 s/sh 不分，所以 si/shi 二聲歸 10、其餘歸 4（「巴士」→ 八四）；`第/層/號/格/平台` 當分隔符號；阿拉伯數字 `10` 後接 1~4 或結尾視為 10，其餘逐位切開。任何一處不合法**整句拒絕**。
-- `RJPQ.applyVoiceMark(state, index, player, action)`：與執行次數無關的直接寫入（重複說不會變成取消），**不經 `overwriteWarning`、不跳確認框**，可覆蓋他人；回傳 `{ changed, overwrote }`。執行完一句只 `renderPlatforms()` 一次，有變動的格子各送一次 `UPDATE`。結果用中性色的 `showVoiceToast`（不是紅色的 `showToast`）。
-- 多候選：辨識設 `maxAlternatives = 5`，每段結果保留所有候選（`voiceSegments` / `voiceInterimSegs`）。執行時 `RJPQ.voiceCandidates(segments)` 依名次總和組出候選句，`RJPQ.chooseVoiceCommand(texts, { wakeWord })` **先用嚴格比對試完所有候選，都不行才用讀音比對**，並處理喚醒詞。採用非第一候選或讀音比對時，提示會加註「（聽到「…」）」。Chrome 不一定真的回傳多個候選（尤其 interim），以除錯模式印出的 final 陣列為準。
+- **依序模式（使用者決定）**：語音只接受 1~4 四種答案，說了就填入 `selectedColor` 的下一個未知層；撤銷、修改、打 X 一律用滑鼠或手機操作，語音不做。一次說多個號碼會依序往上填。
+- `RJPQ.parseVoiceAnswers(text, { fuzzy })` → `{ ok, platforms }` 或 `{ ok: false, reason }`；任何一個不是 1~4 就整句拒絕（其他數字詞仍收錄，只為了回報「只接受 1～4」）。阿拉伯數字逐位切開（Chrome 會把連續數字合成「23」）；`第/層/號/格/平台` 當分隔符號（可說「三號」）。正式數字詞在 `VOICE_NUMBER_WORDS`（只放真正的數字字）；同音字在 `VOICE_SOUND_GROUPS`，只在 `fuzzy: true` 讀音比對時使用。`VOICE_SOUND_GROUPS` 由 `tools/gen_voice_sounds.py`（需 `pip install pypinyin`，只有產生時需要）從 Big5 常用字的主要讀音產生，寫在 `core.js` 的 `<voice-sounds:begin/end>` 標記之間，**不要手改**，要調規則改腳本再重跑；台灣口音 s/sh 不分，所以 si/shi 二聲歸 10（被拒絕）、其餘歸 4。
+- `RJPQ.findAnswerLayer(state, player, platform)`：由第 1 層往上找 player 沒有正解的層；若該層已推算出 player 的平台，答案相同視為「確認推算」，不同則視為玩家跳過沒說、繼續往上找；全部已知回傳 null。`RJPQ.applyVoiceAnswers(state, player, platforms)` 依序寫入（**不經 `overwriteWarning`、不跳確認框**，可覆蓋他人並清除該格 X），回傳 `{ results, changed }`。執行完一句只 `renderPlatforms()` 一次，有變動的格子各送一次 `UPDATE`。結果用中性色的 `showVoiceToast`（不是紅色的 `showToast`）。
+- 多候選：辨識設 `maxAlternatives = 5`，每段結果保留所有候選（`voiceSegments` / `voiceInterimSegs`）。執行時 `RJPQ.voiceCandidates(segments)` 依名次總和組出候選句，`RJPQ.chooseVoiceAnswer(texts, { wakeWord })` **先用嚴格比對試完所有候選，都不行才用讀音比對**，並處理喚醒詞。採用非第一候選或讀音比對時，提示會加註「（聽到「…」）」。Chrome 不一定真的回傳多個候選（尤其 interim），以除錯模式印出的 final 陣列為準。
 - 只處理本機：只寫入 `selectedColor`，不轉送語音或文字。開啟前必須已選玩家；觀察模式隱藏語音列。
-- 輸入延遲 `voiceDelay`（300~3000ms，預設 800）：任何 interim/final 結果都重新計時，到期才執行。Chrome 的 final 常在說完 1~2 秒後才來，所以到期時若「已累積的 final + 目前 interim」能解析成指令就直接執行，並重啟辨識（丟掉之後才到的 final，避免重複）；interim 無法解析就只執行已累積的 final，或繼續等。
+- 輸入延遲 `voiceDelay`（300~3000ms，預設 800）：任何 interim/final 結果都重新計時，到期才執行。Chrome 的 final 常在說完 1~2 秒後才來，所以到期時若「已累積的 final + 目前 interim」能解析成答案就直接執行，並重啟辨識（丟掉之後才到的 final，避免重複）；interim 無法解析就只執行已累積的 final，或繼續等。
 - 音量門檻 `voiceThreshold`（0~100，0 = 關閉）：另開一路 `getUserMedia`（echoCancellation/noiseSuppression），由 AudioWorklet（Blob URL 載入）每 50ms 回報 RMS，換算為 -60dB→0、0dB→100。執行時取「這句話第一個結果前 1.5 秒起（但不早於上次執行）」的最大音量，低於門檻就丟棄。音量偵測沒在運作（例如被拒絕權限）時不套用門檻。
 - 背景分頁的 `setTimeout` 會被節流到約 1 秒，所以 AudioWorklet 的每次音量回報也會檢查延遲是否到期（`onVoiceLevel` → `checkVoiceFlush`）。
 - 喚醒詞（預設關閉）：`RJPQ.stripWakeWord` 比對開頭（忽略空白、標點、全半形），去掉後再解析。
 - 自動重啟：**每次都建立新的辨識物件**（重複對同一物件 `start()` 時 Chrome 偶爾會停止回傳結果、也不觸發 `onend`，表現為「說幾次後卡住」）；舊物件先解除所有事件再 `abort()`（`discardRecognition`）。`onend` 時若使用者沒關閉就約 150ms 後重啟；預定的重啟和輸入延遲一樣也由音量取樣檢查，背景分頁不會被拖到 1 秒。卡住偵測（`checkVoiceStall`）：收到說話音量後 8 秒沒有任何辨識事件，或 60 秒完全沒事件，就強制重啟。`network` 錯誤以 1/2/4/8/16 秒退避，最多 5 次；`not-allowed` / `service-not-allowed` / `audio-capture` 直接關閉。
 - 設定存在 `localStorage`：`rjpq.voiceLang`、`rjpq.voiceDelay`、`rjpq.voiceThreshold`、`rjpq.voiceWakeWord`（JSON `{ enabled, word }`）。設 `rjpq.voiceDebug` 為任意值時，console 會印出辨識事件（start/end/error）、interim/final 原始文字、執行內容與重啟原因。
 - 快捷鍵 `V` 開關（主頁與懸浮視窗）；懸浮視窗標題旁有 🎤 收音指示，點擊也能開關；收音中時標題下方顯示音量條與即時辨識狀態（`syncPopupVoice()` / `syncPopupVoiceStatus()`，音量由 `renderVoiceLevel()` 同步）。語音結果提示 `showVoiceToast(text, kind)`（kind：ok / error / ignored 決定外框顏色）在主頁固定於畫面頂端，在懸浮視窗以大字覆蓋在標題下方；網頁無法蓋過其他應用程式，要置頂只能靠懸浮視窗（同一頁只能開一個 PiP）。
-- **實測結論（Chrome zh-TW）**：「一一」與「十一」都輸出 `11`、「十四」→ `14`、「二十一」→ `21`，兩者無法分辨，所以 `11`～`14` 一律是第 1 層，第 10 層改說「零一」～「零四」；說明文字要警告不要說「十一」～「十四」。「零一」實測輸出 `01`，解析正確；「十層一」尚未實測，但 `10層1` / `十層一` 都能解析。若辨識器丟掉開頭的 0 只剩 `1`，會因缺少平台而整句拒絕，不會誤標。Chrome 的語音辨識不吃 `--use-file-for-fake-audio-capture`，無法用 TTS 音檔自動化測試。
+- 實測（Chrome zh-TW）：「一一」「十一」都輸出 `11`、「十四」→ `14`、「零一」→ `01`。這是舊的「層＋平台」格式被放棄、改成依序模式的原因之一。Chrome 的語音辨識不吃 `--use-file-for-fake-audio-capture`，無法用 TTS 音檔自動化測試。
 - 自動化測試做法：以 CDP `Page.addScriptToEvaluateOnNewDocument` 注入假的 `SpeechRecognition`（手動觸發 `onresult`/`onend`/`onerror`）與假的 `getUserMedia`（OscillatorNode + GainNode 控制音量）。注意被測分頁若在背景，計時器會被節流。
 
 ## 開發慣例

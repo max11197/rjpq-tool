@@ -1,6 +1,7 @@
 /* =========================================================
    語音輸入（Web Speech API）
-   說「一一」「零三 叉」「二四 消」等指令，直接寫入本機選取的玩家。
+   依序模式：只說平台號碼 1~4，直接填入本機選取玩家的下一個未知層。
+   撤銷、修改、打 X 一律用滑鼠或手機操作。
    只在本機辨識、只寫入 selectedColor，再透過 sendToRoom 同步。
    ========================================================= */
 
@@ -26,7 +27,6 @@ const VOICE_NETWORK_RETRY_MAX = 5;
 const VOICE_LEVEL_HISTORY_MS = 10000;
 const VOICE_ONSET_MARGIN_MS = 1500; // 第一個辨識結果之前多少時間內的音量也算進這句話
 const VOICE_METER_STALE_MS = 1000;  // 超過這段時間沒收到音量，視為音量偵測未運作
-const ACTION_LABELS = { o: 'O', x: 'X', clear: '清除' };
 
 const voiceSettings = loadVoiceSettings();
 
@@ -40,7 +40,7 @@ let voiceLastRecEventAt = 0; // 最近一次收到任何辨識事件的時間（
 let voiceWatchdogTimer = null;
 
 // 輸入延遲：停頓 voiceDelay 毫秒才執行緩衝區
-// 每段辨識結果保留多個候選（依可信度排序），執行時由 RJPQ.chooseVoiceCommand 挑選
+// 每段辨識結果保留多個候選（依可信度排序），執行時由 RJPQ.chooseVoiceAnswer 挑選
 let voiceSegments = [];      // final 結果：string[][]
 let voiceInterimSegs = [];   // 目前的 interim 結果：string[][]
 let voiceDeadline = 0;     // 0 = 沒有等待中的緩衝
@@ -142,7 +142,7 @@ function startVoice(win = window) {
     startRecognition();
     startVoiceMeter();
     voiceWatchdogTimer = setInterval(checkVoiceStall, 1000);
-    setVoiceStatus("🎤 收音中，請說出指令（例如「一一」「零三 叉」；第 10 層說「零」）", "listening");
+    setVoiceStatus("🎤 收音中：爬上一層後說出平台號碼 1～4，會填入你的下一個未知層", "listening");
     renderVoiceUI();
 }
 
@@ -341,7 +341,7 @@ function currentWakeWord() {
 
 /** 從多段候選挑出指令（先嚴格比對所有候選，再用讀音比對） */
 function chooseFromSegments(segments) {
-    return RJPQ.chooseVoiceCommand(RJPQ.voiceCandidates(segments), { wakeWord: currentWakeWord() });
+    return RJPQ.chooseVoiceAnswer(RJPQ.voiceCandidates(segments), { wakeWord: currentWakeWord() });
 }
 
 /**
@@ -372,7 +372,7 @@ function checkVoiceFlush() {
 
 /**
  * 執行挑選結果（音量門檻、喚醒詞、解析失敗的提示也在這裡）。
- * @param {ReturnType<typeof RJPQ.chooseVoiceCommand>} choice
+ * @param {ReturnType<typeof RJPQ.chooseVoiceAnswer>} choice
  * @param {string} heard 第一候選文字，用於顯示
  */
 function flushVoiceBuffer(choice, heard) {
@@ -400,32 +400,33 @@ function flushVoiceBuffer(choice, heard) {
     }
     // 採用了非第一候選或讀音比對時，註明實際聽到的文字
     const note = choice.fuzzy || choice.text !== heard ? `（聽到「${choice.text}」）` : "";
-    applyVoiceCommands(choice.commands, note);
+    applyVoiceAnswersToBoard(choice.platforms, note);
 }
 
-/** 套用已解析的指令，只重繪一次，有變動的格子各送一次 UPDATE */
-function applyVoiceCommands(commands, note = "") {
+/** 依序填入下一個未知層，只重繪一次，有變動的格子各送一次 UPDATE */
+function applyVoiceAnswersToBoard(platforms, note = "") {
     if (isObserver || selectedColor === -1) return;
 
-    const player = selectedColor;
-    const state = { roomData, xMarkData };
-    const changed = new Set();
-    const parts = commands.map(({ layer, platform, action }) => {
-        const index = RJPQ.cellIndex(layer, platform);
-        const { changed: didChange, overwrote } = RJPQ.applyVoiceMark(state, index, player, action);
-        if (didChange) changed.add(index);
-        return `第${layer}層${platform}號 ${ACTION_LABELS[action]}` +
-            (overwrote !== null ? `（覆蓋玩家 ${overwrote + 1}）` : "");
-    });
+    const { results, changed } = RJPQ.applyVoiceAnswers({ roomData, xMarkData }, selectedColor, platforms);
+    const filled = results.filter(r => r.layer !== null);
+    const skipped = results.filter(r => r.layer === null);
 
-    renderPlatforms();
-    for (const index of changed) {
-        sendToRoom({ type: 'UPDATE', index, value: roomData[index], xValue: xMarkData[index] });
+    if (changed.length) {
+        renderPlatforms();
+        for (const index of changed) {
+            sendToRoom({ type: 'UPDATE', index, value: roomData[index], xValue: xMarkData[index] });
+        }
     }
 
+    const parts = filled.map(r => `第${r.layer}層 ${r.platform}號` +
+        (r.confirmed ? "（確認推算）" : "") +
+        (r.overwrote !== null ? `（覆蓋玩家 ${r.overwrote + 1}）` : ""));
+    if (skipped.length) parts.push(`路線已全部已知，未填入：${skipped.map(r => r.platform).join(" ")}`);
+
     const summary = `🎤 ${parts.join("、")}${note}`;
-    setVoiceStatus(`✓ ${summary}`, "ok");
-    showVoiceToast(summary, "ok");
+    const kind = filled.length ? "ok" : "ignored";
+    setVoiceStatus(filled.length ? `✓ ${summary}` : summary, kind);
+    showVoiceToast(summary, kind);
 }
 
 /* ---------- 音量門檻 ---------- */

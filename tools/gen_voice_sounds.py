@@ -1,5 +1,5 @@
 """
-產生 js/core.js 的 VOICE_SOUND_GROUPS（讀音像數字或動作的常用字）。
+產生 js/core.js 的 VOICE_SOUND_GROUPS（讀音像數字的常用字）。
 
 需要 pypinyin：pip install pypinyin（只有產生表格時需要，網頁執行不需要）。
 用法：python tools/gen_voice_sounds.py
@@ -13,11 +13,11 @@ from pypinyin import Style, pinyin
 CORE = pathlib.Path(__file__).resolve().parent.parent / 'js' / 'core.js'
 
 # 不收錄的字：已在正式詞表或修飾字中
-EXCLUDE = set('零〇一壹幺么二兩两貳贰三參参叁四肆五六七八九十拾叉消第層层號号格平台')
+EXCLUDE = set('零〇一壹幺么二兩两貳贰三參参叁四肆五六七八九十拾第層层號号格平台')
 
 
 def classify(syllable):
-    """帶聲調數字的拼音（例如 shi4）→ 數字或動作，不符合回傳 None"""
+    """帶聲調數字的拼音（例如 shi4）→ 數字，不符合回傳 None"""
     m = re.fullmatch(r'([a-z]+)([1-5]?)', syllable)
     if not m:
         return None
@@ -26,7 +26,7 @@ def classify(syllable):
         return 10 if tone == '2' else 4
     table = {
         'yi': 1, 'er': 2, 'san': 3, 'shan': 3, 'wu': 5, 'liu': 6, 'qi': 7,
-        'ba': 8, 'jiu': 9, 'ling': 0, 'cha': 'x', 'xiao': 'clear',
+        'ba': 8, 'jiu': 9, 'ling': 0,
     }
     return table.get(base)
 
@@ -55,12 +55,11 @@ def main():
             continue
         groups.setdefault(str(value), []).append(ch)
 
-    order = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'x', 'clear']
+    order = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10']
     lines = ['    const VOICE_SOUND_GROUPS = {']
     for key in order:
         if key in groups:
-            name = key if key.isdigit() else f"'{key}'"
-            lines.append(f"        {name}: {json.dumps(''.join(groups[key]), ensure_ascii=False)},")
+            lines.append(f"        {key}: {json.dumps(''.join(groups[key]), ensure_ascii=False)},")
     lines[-1] = lines[-1].rstrip(',')
     lines.append('    };')
 

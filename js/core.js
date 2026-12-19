@@ -343,13 +343,10 @@
         return cellIndex(shortcutLayer(layerDigit), platformDigit);
     }
 
-    // --- 語音指令 ---
+    // --- 語音輸入（依序模式：只說 1~4，填入自己的下一個未知層） ---
 
-    // 數字詞（不做「十一 = 11」的十進位換算：「十」就是 10 這個 token）。
-    // 「零」放在層數位置代表第 10 層（同快捷鍵的 0）。
-    // 實測：Chrome 中文辨識會把「一一」與「十一」都轉成「11」，「十四」→「14」、「二十一」→「21」，
-    // 因此第 10 層只能用「零一」「十層一」"ten one" 這類不會被轉成兩位數的說法。
-    // 這裡只放「真正的數字字」；同音字放在 VOICE_SOUND_GROUPS，只在讀音比對（fuzzy）時使用。
+    // 數字詞：只有 1~4 是合法答案；其他數字也收錄，是為了能明確回報「只接受 1～4」。
+    // 這裡只放「真正的數字字」；同音字在 VOICE_SOUND_GROUPS，只在讀音比對（fuzzy）時使用。
     const VOICE_NUMBER_WORDS = {
         '零': 0, '〇': 0, 'zero': 0,
         '一': 1, '壹': 1, '幺': 1, '么': 1,
@@ -363,21 +360,14 @@
         'ten': 10
     };
 
-    // 動作詞（只放正式說法；同音字在 VOICE_SOUND_GROUPS）
-    const VOICE_ACTION_WORDS = {
-        '叉': 'x', 'x': 'x', 'ex': 'x', 'cross': 'x',
-        '消': 'clear', '取消': 'clear', '清除': 'clear',
-        'clear': 'clear', 'cancel': 'clear', 'delete': 'clear'
-    };
-
     // 英文同音字（讀音比對時使用）
     const VOICE_SOUND_WORDS_EN = {
         'won': 1, 'to': 2, 'too': 2, 'tree': 3, 'for': 4, 'fore': 4
     };
 
-    // 讀音像數字或動作的常用字（讀音比對時使用），由 tools/gen_voice_sounds.py 產生，請勿手改。
+    // 讀音像數字的常用字（讀音比對時使用），由 tools/gen_voice_sounds.py 產生，請勿手改。
     // 規則：Big5 常用字的主要讀音；yi→1、er→2、san/shan→3、si/shi 非二聲→4、wu→5、liu→6、qi→7、
-    // ba→8、jiu→9、shi/si 二聲→10、ling→0、cha→X、xiao→清除（台灣口音 s/sh 不分，所以「巴士」→ 八四）。
+    // ba→8、jiu→9、shi/si 二聲→10、ling→0（台灣口音 s/sh 不分，所以「士」「是」→ 4）。
     // <voice-sounds:begin>
     const VOICE_SOUND_GROUPS = {
         0: "令另伶泠昤玲苓凌羚翎聆蛉陵菱鈴綾領蔆鴒嶺齡櫺靈",
@@ -390,25 +380,17 @@
         7: "乞企圻岐杞汽迄其奇妻歧泣祁俟契柒砌祈祇氣耆訖豈起崎悽戚啟棄淇淒畦期棲棋欺琪琦萋祺旗漆綺齊慼槭器憩磧錡蹊臍騎麒鰭",
         8: "巴叭扒吧把拔爸芭疤捌笆耙跋靶罷霸壩灞",
         9: "久臼灸玖究咎疚糾柩赳韭酒救啾就廄揪舅鳩舊",
-        10: "石食時塒實蝕識",
-        'x': "岔查差茶插搽詫察",
-        'clear': "小孝肖哮宵效校笑崤梟淆逍傚硝詨嘐嘯銷霄曉蕭篠簫瀟囂驍"
+        10: "石食時塒實蝕識"
     };
     // <voice-sounds:end>
 
     const VOICE_SOUND_CHARS = {};
     for (const [value, chars] of Object.entries(VOICE_SOUND_GROUPS)) {
-        const v = /^\d+$/.test(value) ? Number(value) : value;
-        for (const ch of chars) VOICE_SOUND_CHARS[ch] = v;
+        for (const ch of chars) VOICE_SOUND_CHARS[ch] = Number(value);
     }
 
-    // 可省略的修飾字，視為分隔符號（長的放前面）
+    // 可省略的修飾字，視為分隔符號（例如「三號」「第三」）
     const VOICE_FILLERS = ['平台', '第', '層', '层', '號', '号', '格'];
-
-    // 中文多字詞（需優先於單字比對），由長到短
-    const VOICE_CJK_PHRASES = Object.keys({ ...VOICE_NUMBER_WORDS, ...VOICE_ACTION_WORDS })
-        .filter(w => !/^[a-z]+$/.test(w))
-        .sort((a, b) => b.length - a.length);
 
     /** 正規化：全形轉半形、轉小寫、標點與修飾字改為空白 */
     function normalizeVoiceText(text) {
@@ -417,101 +399,50 @@
         return s.replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
     }
 
-    /** 阿拉伯數字字串切成數字 token：「10」後接 1~4 或結尾視為 10，其餘逐位切開 */
-    function splitDigitRun(run) {
-        const nums = [];
-        for (let i = 0; i < run.length; i++) {
-            const next = run[i + 2];
-            if (run[i] === '1' && run[i + 1] === '0' && (next === undefined || /[1-4]/.test(next))) {
-                nums.push(10);
-                i++;
-            } else {
-                nums.push(Number(run[i]));
-            }
-        }
-        return nums;
-    }
-
-    /** 詞 → token（數字或動作），找不到回傳 null */
-    function wordToken(word, fuzzy) {
-        if (word in VOICE_NUMBER_WORDS) return { type: 'num', value: VOICE_NUMBER_WORDS[word] };
-        if (word in VOICE_ACTION_WORDS) return { type: 'act', value: VOICE_ACTION_WORDS[word] };
+    /** 詞 → 數字，找不到回傳 null；fuzzy 時同音字也算 */
+    function voiceWordNumber(word, fuzzy) {
+        if (word in VOICE_NUMBER_WORDS) return VOICE_NUMBER_WORDS[word];
         if (!fuzzy) return null;
-        const v = word in VOICE_SOUND_WORDS_EN ? VOICE_SOUND_WORDS_EN[word] : VOICE_SOUND_CHARS[word];
-        if (v === undefined) return null;
-        return typeof v === 'number' ? { type: 'num', value: v } : { type: 'act', value: v };
+        if (word in VOICE_SOUND_WORDS_EN) return VOICE_SOUND_WORDS_EN[word];
+        return word in VOICE_SOUND_CHARS ? VOICE_SOUND_CHARS[word] : null;
     }
 
-    /** 斷詞：回傳 token 陣列，遇到無法辨識的字回傳 { error }；fuzzy 時同音字也算 */
-    function tokenizeVoice(text, fuzzy) {
+    /** 斷詞成數字陣列；阿拉伯數字逐位切開（「23」→ 2, 3），遇到不認得的字回傳 { error } */
+    function tokenizeVoiceNumbers(text, fuzzy) {
         const s = normalizeVoiceText(text);
-        const tokens = [];
+        const numbers = [];
         let i = 0;
         while (i < s.length) {
             const ch = s[i];
             if (ch === ' ') { i++; continue; }
-
             if (/[0-9]/.test(ch)) {
-                const run = s.slice(i).match(/^[0-9]+/)[0];
-                for (const n of splitDigitRun(run)) tokens.push({ type: 'num', value: n });
-                i += run.length;
+                numbers.push(Number(ch));
+                i++;
                 continue;
             }
-
-            if (/[a-z]/.test(ch)) {
-                const word = s.slice(i).match(/^[a-z]+/)[0];
-                const tok = wordToken(word, fuzzy);
-                if (!tok) return { error: `不認得「${word}」` };
-                tokens.push(tok);
-                i += word.length;
-                continue;
-            }
-
-            const phrase = VOICE_CJK_PHRASES.find(w => s.startsWith(w, i)) || ch;
-            const tok = wordToken(phrase, fuzzy);
-            if (!tok) return { error: `不認得「${ch}」` };
-            tokens.push(tok);
-            i += phrase.length;
+            const word = /[a-z]/.test(ch) ? s.slice(i).match(/^[a-z]+/)[0] : ch;
+            const n = voiceWordNumber(word, fuzzy);
+            if (n === null) return { error: `不認得「${word}」` };
+            numbers.push(n);
+            i += word.length;
         }
-        return { tokens };
+        return { numbers };
     }
 
     /**
-     * 解析語音指令：「層數 平台 [動作]」可重複，例如「一一 二三 叉 三四」。
-     * 任何一處不合法就整句拒絕，避免誤標。
-     * @param {{ fuzzy?: boolean }} options fuzzy：同音字也當成數字／動作（讀音比對）
-     * @returns {{ ok: true, commands: { layer: number, platform: number, action: 'o'|'x'|'clear' }[] }
-     *         | { ok: false, reason: string }}
+     * 解析語音答案：只接受 1~4，可一次說多個（依序填入之後的未知層）。
+     * 任何一個不是 1~4 就整句拒絕，避免誤標。
+     * @param {{ fuzzy?: boolean }} options fuzzy：同音字也當成數字（讀音比對）
+     * @returns {{ ok: true, platforms: number[] } | { ok: false, reason: string }}
      */
-    function parseVoiceCommand(transcript, { fuzzy = false } = {}) {
+    function parseVoiceAnswers(transcript, { fuzzy = false } = {}) {
         const shown = String(transcript ?? '').trim();
         const fail = (why) => ({ ok: false, reason: `無法辨識：${shown || '（空白）'}${why ? `（${why}）` : ''}` });
-
-        const { tokens, error } = tokenizeVoice(shown, fuzzy);
+        const { numbers, error } = tokenizeVoiceNumbers(shown, fuzzy);
         if (error) return fail(error);
-        if (tokens.length === 0) return fail('');
-
-        const commands = [];
-        let k = 0;
-        while (k < tokens.length) {
-            const layerTok = tokens[k];
-            const platformTok = tokens[k + 1];
-            if (layerTok.type !== 'num') return fail('動作前面要先說層數與平台');
-            const layer = layerTok.value === 0 ? LAYERS : layerTok.value;
-            if (layer < 1 || layer > LAYERS) return fail(`層數必須是 1～${LAYERS}`);
-            if (!platformTok) return fail('缺少平台');
-            if (platformTok.type !== 'num') return fail('動作前面要先說層數與平台');
-            if (platformTok.value < 1 || platformTok.value > PLATFORMS) return fail(`平台必須是 1～${PLATFORMS}`);
-            k += 2;
-
-            let action = 'o';
-            if (tokens[k] && tokens[k].type === 'act') {
-                action = tokens[k].value;
-                k++;
-            }
-            commands.push({ layer, platform: platformTok.value, action });
-        }
-        return { ok: true, commands };
+        if (numbers.length === 0) return fail('');
+        if (numbers.some(n => n < 1 || n > PLATFORMS)) return fail(`只接受 1～${PLATFORMS}`);
+        return { ok: true, platforms: numbers };
     }
 
     /**
@@ -556,63 +487,71 @@
     }
 
     /**
-     * 從候選句子挑出要執行的指令：先用嚴格比對試過所有候選，都不行才用讀音比對。
+     * 從候選句子挑出答案：先用嚴格比對試過所有候選，都不行才用讀音比對。
      * 有喚醒詞時，沒以喚醒詞開頭的候選會被排除。
-     * @returns {{ ok: boolean, commands?: any[], reason?: string, text: string, fuzzy?: boolean, wakeMissing?: boolean }}
+     * @returns {{ ok: boolean, platforms?: number[], reason?: string, text: string, fuzzy?: boolean, wakeMissing?: boolean }}
      *   text 為採用的原始候選句
      */
-    function chooseVoiceCommand(texts, { wakeWord = '' } = {}) {
+    function chooseVoiceAnswer(texts, { wakeWord = '' } = {}) {
         const items = texts
-            .map(text => ({ text, command: wakeWord ? stripWakeWord(text, wakeWord) : text }))
-            .filter(item => item.command !== null);
+            .map(text => ({ text, answer: wakeWord ? stripWakeWord(text, wakeWord) : text }))
+            .filter(item => item.answer !== null);
         if (items.length === 0) return { ok: false, wakeMissing: !!wakeWord, reason: '無法辨識：（空白）', text: texts[0] ?? '' };
         for (const fuzzy of [false, true]) {
             for (const item of items) {
-                const result = parseVoiceCommand(item.command, { fuzzy });
+                const result = parseVoiceAnswers(item.answer, { fuzzy });
                 if (result.ok) return { ...result, text: item.text, fuzzy };
             }
         }
-        return { ...parseVoiceCommand(items[0].command, { fuzzy: true }), text: items[0].text };
+        return { ...parseVoiceAnswers(items[0].answer, { fuzzy: true }), text: items[0].text };
     }
 
     /**
-     * 語音專用的直接寫入（不確認、結果與執行次數無關）。
-     * - 'o'    ：設為 player 的正解，清除該格所有 X，並維持同層唯一（可覆蓋他人）
-     * - 'x'    ：清除該格正解（不論是誰的），設定 player 的 X
-     * - 'clear'：清除 player 在該格的正解與 X，他人標記不動
-     * @returns {{ changed: boolean, overwrote: number|null }} overwrote 為被覆蓋正解的其他玩家
+     * 語音答案要填在哪一層：由第 1 層往上找 player 還沒有正解的層。
+     * 該層若已推算出 player 的平台：答案相同 → 視為確認這層；不同 → 表示玩家跳過沒說，繼續往上找。
+     * @returns {{ layer: number, confirmed: boolean } | null} 全部已知回傳 null
      */
-    function applyVoiceMark(state, index, player, action) {
-        const none = { changed: false, overwrote: null };
-        if (!isValidIndex(index) || !isValidPlayer(player)) return none;
-
-        const rowStart = Math.floor(index / PLATFORMS) * PLATFORMS;
-        const snapshot = () => [...state.roomData.slice(rowStart, rowStart + PLATFORMS), state.xMarkData[index]].join();
-        const before = snapshot();
-        const owner = state.roomData[index];
-        const bit = playerBit(player);
-        let overwrote = null;
-
-        switch (action) {
-            case 'o':
-                if (owner !== EMPTY && owner !== player) overwrote = owner;
-                state.roomData[index] = player;
-                state.xMarkData[index] = 0;
-                enforceOnePerRow(state, index, player);
-                break;
-            case 'x':
-                if (owner !== EMPTY && owner !== player) overwrote = owner;
-                state.roomData[index] = EMPTY;
-                state.xMarkData[index] |= bit;
-                break;
-            case 'clear':
-                if (owner === player) state.roomData[index] = EMPTY;
-                state.xMarkData[index] &= ~bit;
-                break;
-            default:
-                return none;
+    function findAnswerLayer(state, player, platform) {
+        if (!isValidPlayer(player)) return null;
+        const analysis = analyzeBoard(state);
+        for (let layer = 1; layer <= LAYERS; layer++) {
+            const row = LAYERS - layer;
+            const base = row * PLATFORMS;
+            if (state.roomData.slice(base, base + PLATFORMS).includes(player)) continue;
+            const r = analysis.rows[row];
+            if (r.inferred[player]) {
+                if (r.cols[player] === platform - 1) return { layer, confirmed: true };
+                continue;
+            }
+            return { layer, confirmed: false };
         }
-        return { changed: snapshot() !== before, overwrote };
+        return null;
+    }
+
+    /**
+     * 依序把語音答案寫入 player 的未知層（直接寫入、可覆蓋他人，不確認）。
+     * @returns {{ results: { platform: number, layer: number|null, index: number, confirmed: boolean, overwrote: number|null }[],
+     *             changed: number[] }} layer 為 null 表示已沒有未知層；changed 為有變動的格子
+     */
+    function applyVoiceAnswers(state, player, platforms) {
+        const results = [];
+        const changed = new Set();
+        for (const platform of platforms) {
+            const target = isIntInRange(platform, 1, PLATFORMS) ? findAnswerLayer(state, player, platform) : null;
+            if (!target) {
+                results.push({ platform, layer: null, index: -1, confirmed: false, overwrote: null });
+                continue;
+            }
+            const index = cellIndex(target.layer, platform);
+            const owner = state.roomData[index];
+            const overwrote = owner !== EMPTY && owner !== player ? owner : null;
+            state.roomData[index] = player;
+            state.xMarkData[index] = 0;
+            enforceOnePerRow(state, index, player);
+            changed.add(index);
+            results.push({ platform, layer: target.layer, index, confirmed: target.confirmed, overwrote });
+        }
+        return { results, changed: [...changed] };
     }
 
     // --- 房號 ---
@@ -632,7 +571,7 @@
         getPlayerPath, formatPath,
         analyzeRow, analyzeBoard, getPlayerRoute, routeProgress, findOverwrites,
         shortcutLayer, shortcutIndex,
-        parseVoiceCommand, stripWakeWord, voiceCandidates, chooseVoiceCommand, applyVoiceMark,
+        parseVoiceAnswers, stripWakeWord, voiceCandidates, chooseVoiceAnswer, findAnswerLayer, applyVoiceAnswers,
         filterRoomCode
     };
 });
