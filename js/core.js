@@ -367,8 +367,11 @@
 
     // 動作詞（同音字一併收錄）
     const VOICE_ACTION_WORDS = {
-        '叉': 'x', '差': 'x', '插': 'x', '岔': 'x', 'x': 'x', 'ex': 'x', 'cross': 'x',
+        '叉': 'x', '差': 'x', '插': 'x', '岔': 'x', '查': 'x', '茶': 'x', '察': 'x',
+        'x': 'x', 'ex': 'x', 'cross': 'x',
         '消': 'clear', '銷': 'clear', '销': 'clear', '宵': 'clear', '蕭': 'clear', '萧': 'clear',
+        '簫': 'clear', '霄': 'clear', '硝': 'clear', '削': 'clear',
+        '小': 'clear', '曉': 'clear', '笑': 'clear', '校': 'clear', '效': 'clear',
         '取消': 'clear', '清除': 'clear', 'clear': 'clear', 'cancel': 'clear', 'delete': 'clear'
     };
 

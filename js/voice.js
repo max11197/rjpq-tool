@@ -17,7 +17,10 @@ const VOICE_STORAGE = {
 };
 const VOICE_DELAY_RANGE = { min: 300, max: 3000, default: 800 };
 const VOICE_THRESHOLD_RANGE = { min: 0, max: 100, default: 25 }; // 0 = 關閉音量門檻
-const VOICE_RESTART_MS = 300;
+const VOICE_RESTART_MS = 150;
+const VOICE_STALL_MS = 8000;         // 收到說話音量後這麼久都沒有任何辨識事件，視為卡住並重啟
+const VOICE_IDLE_RESTART_MS = 60000; // 完全沒有辨識事件這麼久，也重啟一次
+const VOICE_SPEECH_LEVEL = 30;       // 音量門檻關閉時，判斷「有人在說話」用的音量
 const VOICE_NETWORK_RETRY_MAX = 5;
 const VOICE_LEVEL_HISTORY_MS = 10000;
 const VOICE_ONSET_MARGIN_MS = 1500; // 第一個辨識結果之前多少時間內的音量也算進這句話
@@ -29,8 +32,11 @@ const voiceSettings = loadVoiceSettings();
 let voiceEnabled = false;
 let recognition = null;
 let voiceRestartTimer = null;
+let voiceRestartAt = 0;      // 預定重啟時間（背景分頁計時器會被延後，音量取樣時也會檢查）
 let voiceNetworkRetries = 0;
 let voiceNextRestartMs = VOICE_RESTART_MS;
+let voiceLastRecEventAt = 0; // 最近一次收到任何辨識事件的時間（卡住偵測用）
+let voiceWatchdogTimer = null;
 
 // 輸入延遲：停頓 voiceDelay 毫秒才執行緩衝區
 let voiceBuffer = "";
@@ -78,10 +84,7 @@ function setVoiceLang(lang) {
     voiceSettings.lang = lang === 'en-US' ? 'en-US' : 'zh-TW';
     saveVoiceSettings();
     // 辨識中則重新開始，onend 會以新語言自動 start()
-    if (voiceEnabled && recognition) {
-        recognition.lang = voiceSettings.lang;
-        try { recognition.abort(); } catch (e) { /* 忽略 */ }
-    }
+    if (voiceEnabled) restartRecognition("切換語言");
 }
 
 /** 由滑桿或數字欄位設定延遲／門檻，並同步另一個輸入元件 */
@@ -135,6 +138,7 @@ function startVoice(win = window) {
     resetVoiceBuffer();
     startRecognition();
     startVoiceMeter();
+    voiceWatchdogTimer = setInterval(checkVoiceStall, 1000);
     setVoiceStatus("🎤 收音中，請說出指令（例如「一一」「零三 叉」；第 10 層說「零」）", "listening");
     renderVoiceUI();
 }
@@ -143,11 +147,10 @@ function stopVoice(statusText = "語音輸入已關閉", statusKind = "") {
     voiceEnabled = false;
     if (voiceRestartTimer) clearTimeout(voiceRestartTimer);
     voiceRestartTimer = null;
-    if (recognition) {
-        const rec = recognition;
-        recognition = null; // 先清除參照，避免 onend 自動重啟
-        try { rec.abort(); } catch (e) { /* 忽略 */ }
-    }
+    voiceRestartAt = 0;
+    if (voiceWatchdogTimer) clearInterval(voiceWatchdogTimer);
+    voiceWatchdogTimer = null;
+    discardRecognition();
     stopVoiceMeter();
     resetVoiceBuffer();
     setVoiceStatus(statusText, statusKind);
@@ -156,20 +159,73 @@ function stopVoice(statusText = "語音輸入已關閉", statusKind = "") {
 
 /* ---------- 辨識 ---------- */
 
+function voiceDebugLog(...args) {
+    if (isVoiceDebug()) console.log("[voice]", ...args);
+}
+
+/**
+ * 每次都建立新的辨識物件：重複對同一個物件 start() 時，
+ * Chrome 偶爾會停止回傳結果、也不再觸發 onend，造成「卡住」。
+ */
 function startRecognition() {
+    discardRecognition();
     const rec = new SpeechRecognitionImpl();
     rec.continuous = true;
     rec.interimResults = true;
     rec.lang = voiceSettings.lang;
-    rec.onresult = (e) => { if (rec === recognition) handleVoiceResult(e); };
-    rec.onerror = (e) => { if (rec === recognition) handleVoiceError(e); };
-    rec.onend = () => { if (rec === recognition) handleVoiceEnd(); };
+    const alive = (name, detail) => {
+        if (rec !== recognition) return false;
+        voiceLastRecEventAt = Date.now();
+        voiceDebugLog(name, ...(detail !== undefined ? [detail] : []));
+        return true;
+    };
+    rec.onstart = () => alive("start");
+    rec.onaudiostart = () => alive("audiostart");
+    rec.onspeechstart = () => alive("speechstart");
+    rec.onspeechend = () => alive("speechend");
+    rec.onresult = (e) => { if (alive("result")) handleVoiceResult(e); };
+    rec.onerror = (e) => { if (alive("error", e.error)) handleVoiceError(e); };
+    rec.onend = () => { if (alive("end")) handleVoiceEnd(); };
     recognition = rec;
+    voiceLastRecEventAt = Date.now();
     try {
         rec.start();
     } catch (e) {
         console.warn("語音辨識啟動失敗", e);
         scheduleRecognitionRestart();
+    }
+}
+
+/** 丟棄目前的辨識物件：先解除事件再 abort，之後它的任何事件都不會被處理 */
+function discardRecognition() {
+    const rec = recognition;
+    if (!rec) return;
+    recognition = null;
+    rec.onstart = rec.onaudiostart = rec.onspeechstart = rec.onspeechend = null;
+    rec.onresult = rec.onerror = rec.onend = null;
+    try { rec.abort(); } catch (e) { /* 忽略 */ }
+}
+
+/** 立即丟棄目前的辨識，稍後以新物件重新開始 */
+function restartRecognition(reason) {
+    if (!voiceEnabled) return;
+    voiceDebugLog("restart:", reason);
+    discardRecognition();
+    scheduleRecognitionRestart();
+}
+
+/** 卡住偵測：有人說話卻一直沒有辨識事件，或太久完全沒事件，就重啟 */
+function checkVoiceStall() {
+    if (!voiceEnabled || voiceRestartTimer) return;
+    const idle = Date.now() - voiceLastRecEventAt;
+    if (idle > VOICE_IDLE_RESTART_MS) {
+        restartRecognition("長時間沒有辨識事件");
+        return;
+    }
+    if (idle < VOICE_STALL_MS || !isVoiceMeterLive()) return;
+    const speechLevel = voiceSettings.threshold > 0 ? voiceSettings.threshold : VOICE_SPEECH_LEVEL;
+    if (voicePeakSince(voiceLastRecEventAt) >= speechLevel) {
+        restartRecognition("有聲音但沒有辨識結果");
     }
 }
 
@@ -182,13 +238,14 @@ function handleVoiceResult(e) {
         const result = e.results[i];
         const transcript = result[0].transcript;
         if (result.isFinal) {
-            if (isVoiceDebug()) console.log("[voice] final:", JSON.stringify(transcript), "confidence:", result[0].confidence);
+            voiceDebugLog("final:", JSON.stringify(transcript), "confidence:", result[0].confidence);
             voiceBuffer += transcript + " ";
         } else {
             interim += transcript;
         }
     }
     voiceInterim = interim;
+    if (interim) voiceDebugLog("interim:", JSON.stringify(interim));
 
     // 任何結果（interim 或 final）都重新計時
     const now = Date.now();
@@ -237,17 +294,15 @@ function scheduleRecognitionRestart() {
     if (voiceRestartTimer) clearTimeout(voiceRestartTimer);
     const delay = voiceNextRestartMs;
     voiceNextRestartMs = VOICE_RESTART_MS;
-    voiceRestartTimer = setTimeout(() => {
-        voiceRestartTimer = null;
-        if (!voiceEnabled || !recognition) return;
-        recognition.lang = voiceSettings.lang;
-        try {
-            recognition.start();
-        } catch (e) {
-            // 仍在執行中（InvalidStateError）則等下一次 onend
-            if (e.name !== 'InvalidStateError') console.warn("語音辨識重新開始失敗", e);
-        }
-    }, delay);
+    voiceRestartAt = Date.now() + delay;
+    voiceRestartTimer = setTimeout(runScheduledRestart, delay);
+}
+
+function runScheduledRestart() {
+    if (voiceRestartTimer) clearTimeout(voiceRestartTimer);
+    voiceRestartTimer = null;
+    voiceRestartAt = 0;
+    if (voiceEnabled) startRecognition();
 }
 
 /* ---------- 輸入延遲與執行 ---------- */
@@ -260,7 +315,11 @@ function resetVoiceBuffer() {
     voiceFlushTimer = null;
 }
 
-/** 到期就執行；背景分頁的計時器可能被延後，因此音量取樣時也會呼叫 */
+/**
+ * 到期就執行；背景分頁的計時器可能被延後，因此音量取樣時也會呼叫。
+ * Chrome 的 final 常在說完 1~2 秒後才來，所以 interim 停在同一段文字超過延遲、
+ * 且能解析成指令時就直接執行，並重啟辨識丟掉之後才到的 final，避免重複執行。
+ */
 function checkVoiceFlush() {
     if (!voiceDeadline) return;
     const remain = voiceDeadline - Date.now();
@@ -269,18 +328,36 @@ function checkVoiceFlush() {
         voiceFlushTimer = setTimeout(checkVoiceFlush, remain);
         return;
     }
-    if (!voiceBuffer.trim()) return; // 只有 interim，等 final 到了會再計時
-    flushVoiceBuffer();
+    const finalText = voiceBuffer.trim();
+    const interimText = voiceInterim.trim();
+    if (interimText) {
+        const combined = `${finalText} ${interimText}`.trim();
+        if (isExecutableVoiceText(combined)) {
+            flushVoiceBuffer(combined);
+            restartRecognition("interim 已執行");
+            return;
+        }
+    }
+    if (finalText) flushVoiceBuffer(finalText);
+    // 只有無法解析的 interim：等 final 到了會再計時
 }
 
-function flushVoiceBuffer() {
-    const text = voiceBuffer.trim();
+/** 套用喚醒詞後能否解析成指令（不執行） */
+function isExecutableVoiceText(text) {
+    const commandText = voiceSettings.wake.enabled && voiceSettings.wake.word
+        ? RJPQ.stripWakeWord(text, voiceSettings.wake.word)
+        : text;
+    return commandText !== null && RJPQ.parseVoiceCommand(commandText).ok;
+}
+
+function flushVoiceBuffer(text) {
     const now = Date.now();
     const since = Math.max(voiceLastFlushAt, voiceUtteranceStart - VOICE_ONSET_MARGIN_MS);
     const peak = voicePeakSince(since);
     voiceLastFlushAt = now;
     resetVoiceBuffer();
     if (!text || !voiceEnabled) return;
+    voiceDebugLog("execute:", JSON.stringify(text), "peak:", peak);
 
     if (voiceSettings.threshold > 0 && isVoiceMeterLive() && peak < voiceSettings.threshold) {
         setVoiceStatus(`🔇 音量過低已忽略（可能是其他人的聲音）：${text}`, "ignored");
@@ -428,6 +505,8 @@ function onVoiceLevel(level) {
     }
     renderVoiceLevel();
     if (voiceDeadline && now >= voiceDeadline) checkVoiceFlush();
+    if (voiceRestartTimer && now >= voiceRestartAt) runScheduledRestart();
+    checkVoiceStall();
 }
 
 function isVoiceMeterLive() {

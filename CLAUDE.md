@@ -70,12 +70,12 @@
 - `RJPQ.parseVoiceCommand(text)` → `{ ok, commands: [{ layer, platform, action: 'o'|'x'|'clear' }] }` 或 `{ ok: false, reason }`。中英數字、同音字、動作詞表都在 `core.js` 的 `VOICE_*` 常數；`第/層/號/格/平台` 當分隔符號；阿拉伯數字 `10` 後接 1~4 或結尾視為 10，其餘逐位切開。任何一處不合法**整句拒絕**。
 - `RJPQ.applyVoiceMark(state, index, player, action)`：與執行次數無關的直接寫入（重複說不會變成取消），**不經 `overwriteWarning`、不跳確認框**，可覆蓋他人；回傳 `{ changed, overwrote }`。執行完一句只 `renderPlatforms()` 一次，有變動的格子各送一次 `UPDATE`。結果用中性色的 `showVoiceToast`（不是紅色的 `showToast`）。
 - 只處理本機：只寫入 `selectedColor`，不轉送語音或文字。開啟前必須已選玩家；觀察模式隱藏語音列。
-- 輸入延遲 `voiceDelay`（300~3000ms，預設 800）：任何 interim/final 結果都重新計時，到期才把累積的 final 文字交給解析；只有 interim 不執行。
+- 輸入延遲 `voiceDelay`（300~3000ms，預設 800）：任何 interim/final 結果都重新計時，到期才執行。Chrome 的 final 常在說完 1~2 秒後才來，所以到期時若「已累積的 final + 目前 interim」能解析成指令就直接執行，並重啟辨識（丟掉之後才到的 final，避免重複）；interim 無法解析就只執行已累積的 final，或繼續等。
 - 音量門檻 `voiceThreshold`（0~100，0 = 關閉）：另開一路 `getUserMedia`（echoCancellation/noiseSuppression），由 AudioWorklet（Blob URL 載入）每 50ms 回報 RMS，換算為 -60dB→0、0dB→100。執行時取「這句話第一個結果前 1.5 秒起（但不早於上次執行）」的最大音量，低於門檻就丟棄。音量偵測沒在運作（例如被拒絕權限）時不套用門檻。
 - 背景分頁的 `setTimeout` 會被節流到約 1 秒，所以 AudioWorklet 的每次音量回報也會檢查延遲是否到期（`onVoiceLevel` → `checkVoiceFlush`）。
 - 喚醒詞（預設關閉）：`RJPQ.stripWakeWord` 比對開頭（忽略空白、標點、全半形），去掉後再解析。
-- 自動重啟：`onend` 時若使用者沒關閉就約 300ms 後 `start()`；`network` 錯誤以 1/2/4/8/16 秒退避，最多 5 次；`not-allowed` / `service-not-allowed` / `audio-capture` 直接關閉。
-- 設定存在 `localStorage`：`rjpq.voiceLang`、`rjpq.voiceDelay`、`rjpq.voiceThreshold`、`rjpq.voiceWakeWord`（JSON `{ enabled, word }`）。設 `rjpq.voiceDebug` 為任意值時，console 會印出每次 final 的原始文字。
+- 自動重啟：**每次都建立新的辨識物件**（重複對同一物件 `start()` 時 Chrome 偶爾會停止回傳結果、也不觸發 `onend`，表現為「說幾次後卡住」）；舊物件先解除所有事件再 `abort()`（`discardRecognition`）。`onend` 時若使用者沒關閉就約 150ms 後重啟；預定的重啟和輸入延遲一樣也由音量取樣檢查，背景分頁不會被拖到 1 秒。卡住偵測（`checkVoiceStall`）：收到說話音量後 8 秒沒有任何辨識事件，或 60 秒完全沒事件，就強制重啟。`network` 錯誤以 1/2/4/8/16 秒退避，最多 5 次；`not-allowed` / `service-not-allowed` / `audio-capture` 直接關閉。
+- 設定存在 `localStorage`：`rjpq.voiceLang`、`rjpq.voiceDelay`、`rjpq.voiceThreshold`、`rjpq.voiceWakeWord`（JSON `{ enabled, word }`）。設 `rjpq.voiceDebug` 為任意值時，console 會印出辨識事件（start/end/error）、interim/final 原始文字、執行內容與重啟原因。
 - 快捷鍵 `V` 開關（主頁與懸浮視窗）；懸浮視窗標題旁有 🎤 收音指示（`syncPopupVoice()`），點擊也能開關。
 - **實測結論（Chrome zh-TW）**：「一一」與「十一」都輸出 `11`、「十四」→ `14`、「二十一」→ `21`，兩者無法分辨，所以 `11`～`14` 一律是第 1 層，第 10 層改說「零一」～「零四」；說明文字要警告不要說「十一」～「十四」。「零一」實測輸出 `01`，解析正確；「十層一」尚未實測，但 `10層1` / `十層一` 都能解析。若辨識器丟掉開頭的 0 只剩 `1`，會因缺少平台而整句拒絕，不會誤標。Chrome 的語音辨識不吃 `--use-file-for-fake-audio-capture`，無法用 TTS 音檔自動化測試。
 - 自動化測試做法：以 CDP `Page.addScriptToEvaluateOnNewDocument` 注入假的 `SpeechRecognition`（手動觸發 `onresult`/`onend`/`onerror`）與假的 `getUserMedia`（OscillatorNode + GainNode 控制音量）。注意被測分頁若在背景，計時器會被節流。
