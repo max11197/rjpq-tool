@@ -1,6 +1,6 @@
 /* =========================================================
    語音輸入（Web Speech API）
-   說「一一」「十三 叉」「二四 消」等指令，直接寫入本機選取的玩家。
+   說「一一」「零三 叉」「二四 消」等指令，直接寫入本機選取的玩家。
    只在本機辨識、只寫入 selectedColor，再透過 sendToRoom 同步。
    ========================================================= */
 
@@ -135,7 +135,7 @@ function startVoice(win = window) {
     resetVoiceBuffer();
     startRecognition();
     startVoiceMeter();
-    setVoiceStatus("🎤 收音中，請說出指令（例如「一一」「十三 叉」）", "listening");
+    setVoiceStatus("🎤 收音中，請說出指令（例如「一一」「零三 叉」；第 10 層說「零」）", "listening");
     renderVoiceUI();
 }
 

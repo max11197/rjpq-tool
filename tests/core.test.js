@@ -405,8 +405,9 @@ describe('語音指令 parseVoiceCommand', () => {
     const cmd = (layer, platform, action = 'o') => ({ layer, platform, action });
     const cases = [
         [['一一', '11', 'one one', '１１', '一 一', '1, 1'], [cmd(1, 1)]],
-        [['十一', '101', 'ten one', '第十層一號', '10層1', '10 1', '十層一'], [cmd(10, 1)]],
-        [['十四', '104', 'Ten Four'], [cmd(10, 4)]],
+        [['十一', '101', 'ten one', '第十層一號', '10層1', '10 1', '十層一', '零一', '01', '0 1', '〇一', 'zero one'], [cmd(10, 1)]],
+        [['十四', '104', 'Ten Four', '零四', '04'], [cmd(10, 4)]],
+        [['零二 叉 03 消', '02x 03 取消'], [cmd(10, 2, 'x'), cmd(10, 3, 'clear')]],
         [['一一 叉', '一一叉', '11 x', '一一 差', '11x', 'one one cross'], [cmd(1, 1, 'x')]],
         [['一一 消', '11 取消', 'one one clear', '一一清除', '11 cancel'], [cmd(1, 1, 'clear')]],
         [['一一 二三 叉 三四', '11 23x 34'], [cmd(1, 1), cmd(2, 3, 'x'), cmd(3, 4)]],
@@ -423,7 +424,7 @@ describe('語音指令 parseVoiceCommand', () => {
         }
     }
 
-    const rejects = ['一五', '一十', '一', '叉', '一一一', '你好', '', '   ', '0 1', '一一 叉 叉', '二十一', '11 hello', null];
+    const rejects = ['一五', '一十', '一', '叉', '一一一', '你好', '', '   ', '一零', '00', '零', '一一 叉 叉', '二十一', '11 hello', null];
     for (const input of rejects) {
         test(`拒絕「${input}」`, () => {
             const r = RJPQ.parseVoiceCommand(input);
@@ -431,6 +432,11 @@ describe('語音指令 parseVoiceCommand', () => {
             assert.match(r.reason, /^無法辨識：/);
         });
     }
+
+    test('Chrome 實測的轉換結果：「十一」→「11」只能視為第 1 層 1 號', () => {
+        assert.deepEqual(RJPQ.parseVoiceCommand('11').commands, [cmd(1, 1)]);
+        assert.deepEqual(RJPQ.parseVoiceCommand('14').commands, [cmd(1, 4)]);
+    });
 
     test('拒絕訊息包含原文', () => {
         assert.match(RJPQ.parseVoiceCommand('一五').reason, /一五/);

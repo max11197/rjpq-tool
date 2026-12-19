@@ -345,8 +345,12 @@
 
     // --- 語音指令 ---
 
-    // 數字詞（不做「十一 = 11」的十進位換算：「十」就是 10 這個 token）
+    // 數字詞（不做「十一 = 11」的十進位換算：「十」就是 10 這個 token）。
+    // 「零」放在層數位置代表第 10 層（同快捷鍵的 0）。
+    // 實測：Chrome 中文辨識會把「一一」與「十一」都轉成「11」，「十四」→「14」、「二十一」→「21」，
+    // 因此第 10 層只能用「零一」「十層一」"ten one" 這類不會被轉成兩位數的說法。
     const VOICE_NUMBER_WORDS = {
+        '零': 0, '〇': 0, 'zero': 0,
         '一': 1, '壹': 1, '幺': 1, '么': 1,
         '二': 2, '兩': 2, '两': 2, '貳': 2, '贰': 2,
         '三': 3, '參': 3, '参': 3, '叁': 3,
@@ -452,7 +456,8 @@
             const layerTok = tokens[k];
             const platformTok = tokens[k + 1];
             if (layerTok.type !== 'num') return fail('動作前面要先說層數與平台');
-            if (layerTok.value < 1 || layerTok.value > LAYERS) return fail(`層數必須是 1～${LAYERS}`);
+            const layer = layerTok.value === 0 ? LAYERS : layerTok.value;
+            if (layer < 1 || layer > LAYERS) return fail(`層數必須是 1～${LAYERS}`);
             if (!platformTok) return fail('缺少平台');
             if (platformTok.type !== 'num') return fail('動作前面要先說層數與平台');
             if (platformTok.value < 1 || platformTok.value > PLATFORMS) return fail(`平台必須是 1～${PLATFORMS}`);
@@ -463,7 +468,7 @@
                 action = tokens[k].value;
                 k++;
             }
-            commands.push({ layer: layerTok.value, platform: platformTok.value, action });
+            commands.push({ layer, platform: platformTok.value, action });
         }
         return { ok: true, commands };
     }

@@ -66,7 +66,7 @@
 
 ## 語音輸入（`voice.js`）
 
-- 指令格式「層數 平台 [動作]」，一句可多組：`一一`＝第 1 層 1 號 O、`一一 叉`＝X、`一一 消`＝清除自己的標記；`十一`～`十四`＝第 10 層（「十」就是 10 這個 token，**不做十一 = 11 的十進位換算**）。動作只作用於前一組；沒說動作就是 O，不看 X 模式勾選。
+- 指令格式「層數 平台 [動作]」，一句可多組：`一一`＝第 1 層 1 號 O、`一一 叉`＝X、`一一 消`＝清除自己的標記；第 10 層說 `零一`～`零四`（層數位置的 0 / 零 / 〇 / zero 視為 10，同快捷鍵）或 `十層一`、`ten one`（「十」就是 10 這個 token，**不做十一 = 11 的十進位換算**）。動作只作用於前一組；沒說動作就是 O，不看 X 模式勾選。
 - `RJPQ.parseVoiceCommand(text)` → `{ ok, commands: [{ layer, platform, action: 'o'|'x'|'clear' }] }` 或 `{ ok: false, reason }`。中英數字、同音字、動作詞表都在 `core.js` 的 `VOICE_*` 常數；`第/層/號/格/平台` 當分隔符號；阿拉伯數字 `10` 後接 1~4 或結尾視為 10，其餘逐位切開。任何一處不合法**整句拒絕**。
 - `RJPQ.applyVoiceMark(state, index, player, action)`：與執行次數無關的直接寫入（重複說不會變成取消），**不經 `overwriteWarning`、不跳確認框**，可覆蓋他人；回傳 `{ changed, overwrote }`。執行完一句只 `renderPlatforms()` 一次，有變動的格子各送一次 `UPDATE`。結果用中性色的 `showVoiceToast`（不是紅色的 `showToast`）。
 - 只處理本機：只寫入 `selectedColor`，不轉送語音或文字。開啟前必須已選玩家；觀察模式隱藏語音列。
@@ -77,7 +77,7 @@
 - 自動重啟：`onend` 時若使用者沒關閉就約 300ms 後 `start()`；`network` 錯誤以 1/2/4/8/16 秒退避，最多 5 次；`not-allowed` / `service-not-allowed` / `audio-capture` 直接關閉。
 - 設定存在 `localStorage`：`rjpq.voiceLang`、`rjpq.voiceDelay`、`rjpq.voiceThreshold`、`rjpq.voiceWakeWord`（JSON `{ enabled, word }`）。設 `rjpq.voiceDebug` 為任意值時，console 會印出每次 final 的原始文字。
 - 快捷鍵 `V` 開關（主頁與懸浮視窗）；懸浮視窗標題旁有 🎤 收音指示（`syncPopupVoice()`），點擊也能開關。
-- **「十一」vs「11」尚未實測**：Chrome 中文辨識可能把「十一」轉成「11」，這樣會被解析成第 1 層 1 號。要用真人聲音在 Chrome 開 `rjpq.voiceDebug` 實測「一一」「十一」「十四」「二十一」的原始文字，再決定要不要調整（目前快速說明已提供「十層一」、"ten one" 等替代說法）。Chrome 的語音辨識不吃 `--use-file-for-fake-audio-capture`，無法用 TTS 音檔自動化測試。
+- **實測結論（Chrome zh-TW）**：「一一」與「十一」都輸出 `11`、「十四」→ `14`、「二十一」→ `21`，兩者無法分辨，所以 `11`～`14` 一律是第 1 層，第 10 層改說「零一」～「零四」；說明文字要警告不要說「十一」～「十四」。「零一」「十層一」的實際輸出尚未逐一實測，但 `01` / `零一` / `0 1` / `10層1` / `十層一` 都能正確解析；若辨識器丟掉開頭的 0 只剩 `1`，會因缺少平台而整句拒絕，不會誤標。Chrome 的語音辨識不吃 `--use-file-for-fake-audio-capture`，無法用 TTS 音檔自動化測試。
 - 自動化測試做法：以 CDP `Page.addScriptToEvaluateOnNewDocument` 注入假的 `SpeechRecognition`（手動觸發 `onresult`/`onend`/`onerror`）與假的 `getUserMedia`（OscillatorNode + GainNode 控制音量）。注意被測分頁若在背景，計時器會被節流。
 
 ## 開發慣例
