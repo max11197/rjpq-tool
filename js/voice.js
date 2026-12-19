@@ -98,6 +98,7 @@ function setVoiceThreshold(value) {
     voiceSettings.threshold = clampSetting(value, VOICE_THRESHOLD_RANGE);
     saveVoiceSettings();
     syncVoiceSettingInputs();
+    syncPopupVoice();
 }
 
 function clampSetting(value, range) {
@@ -530,9 +531,21 @@ function setVoiceStatus(text, kind = "") {
     voiceStatusText = text;
     voiceStatusKind = kind;
     const el = document.getElementById('voice-status');
+    if (el) {
+        el.innerText = text;
+        el.className = "voice-status" + (kind ? " " + kind : "");
+    }
+    syncPopupVoiceStatus();
+}
+
+/** 懸浮視窗的語音偵測列文字 */
+function syncPopupVoiceStatus() {
+    const win = getStatusWindow();
+    const el = win && win.document.getElementById('pip-voice-status');
     if (!el) return;
-    el.innerText = text;
-    el.className = "voice-status" + (kind ? " " + kind : "");
+    el.innerText = voiceStatusText;
+    el.title = voiceStatusText;
+    el.className = "pip-voice-status" + (voiceStatusKind ? " " + voiceStatusKind : "");
 }
 
 function renderVoiceUI() {
@@ -547,10 +560,14 @@ function renderVoiceUI() {
 }
 
 function renderVoiceLevel() {
-    const bar = document.getElementById('voiceLevelBar');
-    if (!bar) return;
-    bar.style.width = `${voiceLevel}%`;
-    bar.classList.toggle('above', voiceSettings.threshold > 0 && voiceLevel >= voiceSettings.threshold);
+    const above = voiceSettings.threshold > 0 && voiceLevel >= voiceSettings.threshold;
+    const bars = [document.getElementById('voiceLevelBar')];
+    const win = getStatusWindow();
+    if (win) bars.push(win.document.getElementById('pip-voice-level'));
+    for (const bar of bars.filter(Boolean)) {
+        bar.style.width = `${voiceLevel}%`;
+        bar.classList.toggle('above', above);
+    }
 }
 
 function syncVoiceSettingInputs() {
@@ -580,6 +597,16 @@ function syncPopupVoice() {
     const dot = win.document.createElement('span');
     dot.className = 'rec-dot';
     el.append(dot, win.document.createTextNode(voiceEnabled ? "🎤 收音中" : "🎤 關"));
+
+    const row = win.document.getElementById('pip-voice-row');
+    if (row) row.classList.toggle('on', voiceEnabled && VOICE_SUPPORTED && !isObserver);
+    const mark = win.document.getElementById('pip-voice-mark');
+    if (mark) {
+        mark.style.left = `${voiceSettings.threshold}%`;
+        mark.style.display = voiceSettings.threshold > 0 ? 'block' : 'none';
+    }
+    syncPopupVoiceStatus();
+    renderVoiceLevel();
 }
 
 function initVoiceUI() {

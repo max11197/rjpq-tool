@@ -404,7 +404,7 @@ function shortcutBubbleElements() {
 
 let statusWindow = null;
 
-const STATUS_WINDOW_SIZE = { width: 300, height: 520 };
+const STATUS_WINDOW_SIZE = { width: 300, height: 550 };
 
 const STATUS_WINDOW_CSS = `
     body { background: #0f172a; color: white; font-family: sans-serif; padding: 10px; margin: 0; overflow: hidden; }
@@ -415,6 +415,18 @@ const STATUS_WINDOW_CSS = `
     .pip-voice .rec-dot { width: 7px; height: 7px; border-radius: 50%; background: #64748b; }
     .pip-voice.on .rec-dot { background: #ef4444; animation: rec-blink 1s infinite; }
     @keyframes rec-blink { 50% { opacity: 0.2; } }
+    .pip-voice-row { display: none; align-items: center; gap: 6px; margin: -4px 0 8px 0; font-size: 11px; color: #94a3b8; min-height: 16px; }
+    .pip-voice-row.on { display: flex; }
+    .pip-voice-meter { position: relative; width: 50px; height: 6px; flex-shrink: 0; border-radius: 3px; background: #1e293b; border: 1px solid #334155; overflow: hidden; }
+    .pip-voice-level { height: 100%; width: 0; background: #64748b; }
+    .pip-voice-level.above { background: #4ade80; }
+    .pip-voice-mark { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: white; }
+    .pip-voice-status { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+    .pip-voice-status.listening { color: #fca5a5; }
+    .pip-voice-status.pending { color: #fbbf24; }
+    .pip-voice-status.ok { color: #4ade80; }
+    .pip-voice-status.ignored { color: #64748b; }
+    .pip-voice-status.error { color: #f87171; }
     .pip-controls { display: flex; gap: 4px; justify-content: center; margin-bottom: 10px; }
     .p-col { display: flex; flex-direction: column; align-items: center; gap: 2px; }
     .p-btn { padding: 2px 6px; border-radius: 4px; border: 1px solid; background: transparent; color: white; cursor: pointer; font-size: 12px; transition: background 0.2s; }
@@ -492,6 +504,24 @@ function setupStatusWindow(win) {
     voiceIndicator.onclick = () => toggleVoice(win);
     title.append(doc.createTextNode("懸浮視窗"), voiceIndicator);
 
+    // 語音偵測列：音量條 + 即時辨識文字（收音中才顯示）
+    const voiceRow = doc.createElement('div');
+    voiceRow.id = "pip-voice-row";
+    voiceRow.className = "pip-voice-row";
+    const meter = doc.createElement('div');
+    meter.className = "pip-voice-meter";
+    const level = doc.createElement('div');
+    level.id = "pip-voice-level";
+    level.className = "pip-voice-level";
+    const mark = doc.createElement('div');
+    mark.id = "pip-voice-mark";
+    mark.className = "pip-voice-mark";
+    meter.append(level, mark);
+    const voiceStatus = doc.createElement('span');
+    voiceStatus.id = "pip-voice-status";
+    voiceStatus.className = "pip-voice-status";
+    voiceRow.append(meter, voiceStatus);
+
     const controls = doc.createElement('div');
     controls.className = "pip-controls";
     for (let i = 0; i < RJPQ.PLAYERS; i++) {
@@ -532,7 +562,7 @@ function setupStatusWindow(win) {
     voiceToast.id = "pip-voice-toast";
     voiceToast.className = "pip-voice-toast";
 
-    doc.body.replaceChildren(title, controls, grid, bubble, voiceToast, toast);
+    doc.body.replaceChildren(title, voiceRow, controls, grid, bubble, voiceToast, toast);
 
     win.addEventListener('keydown', createShortcutHandler(win));
     win.addEventListener('pagehide', () => {

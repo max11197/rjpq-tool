@@ -76,7 +76,7 @@
 - 喚醒詞（預設關閉）：`RJPQ.stripWakeWord` 比對開頭（忽略空白、標點、全半形），去掉後再解析。
 - 自動重啟：**每次都建立新的辨識物件**（重複對同一物件 `start()` 時 Chrome 偶爾會停止回傳結果、也不觸發 `onend`，表現為「說幾次後卡住」）；舊物件先解除所有事件再 `abort()`（`discardRecognition`）。`onend` 時若使用者沒關閉就約 150ms 後重啟；預定的重啟和輸入延遲一樣也由音量取樣檢查，背景分頁不會被拖到 1 秒。卡住偵測（`checkVoiceStall`）：收到說話音量後 8 秒沒有任何辨識事件，或 60 秒完全沒事件，就強制重啟。`network` 錯誤以 1/2/4/8/16 秒退避，最多 5 次；`not-allowed` / `service-not-allowed` / `audio-capture` 直接關閉。
 - 設定存在 `localStorage`：`rjpq.voiceLang`、`rjpq.voiceDelay`、`rjpq.voiceThreshold`、`rjpq.voiceWakeWord`（JSON `{ enabled, word }`）。設 `rjpq.voiceDebug` 為任意值時，console 會印出辨識事件（start/end/error）、interim/final 原始文字、執行內容與重啟原因。
-- 快捷鍵 `V` 開關（主頁與懸浮視窗）；懸浮視窗標題旁有 🎤 收音指示（`syncPopupVoice()`），點擊也能開關。
+- 快捷鍵 `V` 開關（主頁與懸浮視窗）；懸浮視窗標題旁有 🎤 收音指示，點擊也能開關；收音中時標題下方顯示音量條與即時辨識狀態（`syncPopupVoice()` / `syncPopupVoiceStatus()`，音量由 `renderVoiceLevel()` 同步）。主頁語音列為 `position: sticky`，捲動時固定在畫面頂端。
 - **實測結論（Chrome zh-TW）**：「一一」與「十一」都輸出 `11`、「十四」→ `14`、「二十一」→ `21`，兩者無法分辨，所以 `11`～`14` 一律是第 1 層，第 10 層改說「零一」～「零四」；說明文字要警告不要說「十一」～「十四」。「零一」實測輸出 `01`，解析正確；「十層一」尚未實測，但 `10層1` / `十層一` 都能解析。若辨識器丟掉開頭的 0 只剩 `1`，會因缺少平台而整句拒絕，不會誤標。Chrome 的語音辨識不吃 `--use-file-for-fake-audio-capture`，無法用 TTS 音檔自動化測試。
 - 自動化測試做法：以 CDP `Page.addScriptToEvaluateOnNewDocument` 注入假的 `SpeechRecognition`（手動觸發 `onresult`/`onend`/`onerror`）與假的 `getUserMedia`（OscillatorNode + GainNode 控制音量）。注意被測分頁若在背景，計時器會被節流。
 
