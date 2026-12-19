@@ -20,7 +20,8 @@ const VOICE_THRESHOLD_RANGE = { min: 0, max: 100, default: 25 }; // 0 = 關閉�
 const VOICE_RESTART_MS = 150;
 const VOICE_STALL_MS = 8000;         // 收到說話音量後這麼久都沒有任何辨識事件，視為卡住並重啟
 const VOICE_IDLE_RESTART_MS = 60000; // 完全沒有辨識事件這麼久，也重啟一次
-const VOICE_SPEECH_LEVEL = 30;       // 音量門檻關閉時，判斷「有人在說話」用的音量
+const VOICE_SPEECH_LEVEL = 30;
+const VOICE_MAX_ALTERNATIVES = 5;    // 每段辨識結果要求的候選數       // 音量門檻關閉時，判斷「有人在說話」用的音量
 const VOICE_NETWORK_RETRY_MAX = 5;
 const VOICE_LEVEL_HISTORY_MS = 10000;
 const VOICE_ONSET_MARGIN_MS = 1500; // 第一個辨識結果之前多少時間內的音量也算進這句話
@@ -39,8 +40,9 @@ let voiceLastRecEventAt = 0; // 最近一次收到任何辨識事件的時間（
 let voiceWatchdogTimer = null;
 
 // 輸入延遲：停頓 voiceDelay 毫秒才執行緩衝區
-let voiceBuffer = "";
-let voiceInterim = "";
+// 每段辨識結果保留多個候選（依可信度排序），執行時由 RJPQ.chooseVoiceCommand 挑選
+let voiceSegments = [];      // final 結果：string[][]
+let voiceInterimSegs = [];   // 目前的 interim 結果：string[][]
 let voiceDeadline = 0;     // 0 = 沒有等待中的緩衝
 let voiceFlushTimer = null;
 let voiceUtteranceStart = 0;
@@ -173,6 +175,7 @@ function startRecognition() {
     const rec = new SpeechRecognitionImpl();
     rec.continuous = true;
     rec.interimResults = true;
+    rec.maxAlternatives = VOICE_MAX_ALTERNATIVES;
     rec.lang = voiceSettings.lang;
     const alive = (name, detail) => {
         if (rec !== recognition) return false;
@@ -230,23 +233,39 @@ function checkVoiceStall() {
     }
 }
 
+/** 單一辨識結果的所有候選文字 */
+function resultAlternatives(result) {
+    const alts = [];
+    for (let j = 0; j < result.length; j++) {
+        const t = String(result[j].transcript || "").trim();
+        if (t && !alts.includes(t)) alts.push(t);
+    }
+    return alts;
+}
+
+/** 各段第一候選串起來，用於顯示 */
+function topVoiceText(segments) {
+    return segments.map(alts => alts[0] || "").join(" ").trim();
+}
+
 function handleVoiceResult(e) {
     voiceNetworkRetries = 0;
     voiceNextRestartMs = VOICE_RESTART_MS;
 
-    let interim = "";
+    const interimSegs = [];
     for (let i = e.resultIndex; i < e.results.length; i++) {
         const result = e.results[i];
-        const transcript = result[0].transcript;
+        const alts = resultAlternatives(result);
+        if (alts.length === 0) continue;
         if (result.isFinal) {
-            voiceDebugLog("final:", JSON.stringify(transcript), "confidence:", result[0].confidence);
-            voiceBuffer += transcript + " ";
+            voiceDebugLog("final:", JSON.stringify(alts), "confidence:", result[0].confidence);
+            voiceSegments.push(alts);
         } else {
-            interim += transcript;
+            interimSegs.push(alts);
         }
     }
-    voiceInterim = interim;
-    if (interim) voiceDebugLog("interim:", JSON.stringify(interim));
+    voiceInterimSegs = interimSegs;
+    if (interimSegs.length) voiceDebugLog("interim:", JSON.stringify(interimSegs));
 
     // 任何結果（interim 或 final）都重新計時
     const now = Date.now();
@@ -255,7 +274,7 @@ function handleVoiceResult(e) {
     if (voiceFlushTimer) clearTimeout(voiceFlushTimer);
     voiceFlushTimer = setTimeout(checkVoiceFlush, voiceSettings.delay);
 
-    const pending = (voiceBuffer + voiceInterim).trim();
+    const pending = topVoiceText([...voiceSegments, ...voiceInterimSegs]);
     if (pending) setVoiceStatus(`⏳ ${pending}…`, "pending");
 }
 
@@ -309,11 +328,20 @@ function runScheduledRestart() {
 /* ---------- 輸入延遲與執行 ---------- */
 
 function resetVoiceBuffer() {
-    voiceBuffer = "";
-    voiceInterim = "";
+    voiceSegments = [];
+    voiceInterimSegs = [];
     voiceDeadline = 0;
     if (voiceFlushTimer) clearTimeout(voiceFlushTimer);
     voiceFlushTimer = null;
+}
+
+function currentWakeWord() {
+    return voiceSettings.wake.enabled ? voiceSettings.wake.word : "";
+}
+
+/** 從多段候選挑出指令（先嚴格比對所有候選，再用讀音比對） */
+function chooseFromSegments(segments) {
+    return RJPQ.chooseVoiceCommand(RJPQ.voiceCandidates(segments), { wakeWord: currentWakeWord() });
 }
 
 /**
@@ -329,70 +357,60 @@ function checkVoiceFlush() {
         voiceFlushTimer = setTimeout(checkVoiceFlush, remain);
         return;
     }
-    const finalText = voiceBuffer.trim();
-    const interimText = voiceInterim.trim();
-    if (interimText) {
-        const combined = `${finalText} ${interimText}`.trim();
-        if (isExecutableVoiceText(combined)) {
-            flushVoiceBuffer(combined);
+    if (voiceInterimSegs.length) {
+        const segments = [...voiceSegments, ...voiceInterimSegs];
+        const choice = chooseFromSegments(segments);
+        if (choice.ok) {
+            flushVoiceBuffer(choice, topVoiceText(segments));
             restartRecognition("interim 已執行");
             return;
         }
     }
-    if (finalText) flushVoiceBuffer(finalText);
+    if (voiceSegments.length) flushVoiceBuffer(chooseFromSegments(voiceSegments), topVoiceText(voiceSegments));
     // 只有無法解析的 interim：等 final 到了會再計時
 }
 
-/** 套用喚醒詞後能否解析成指令（不執行） */
-function isExecutableVoiceText(text) {
-    const commandText = voiceSettings.wake.enabled && voiceSettings.wake.word
-        ? RJPQ.stripWakeWord(text, voiceSettings.wake.word)
-        : text;
-    return commandText !== null && RJPQ.parseVoiceCommand(commandText).ok;
-}
-
-function flushVoiceBuffer(text) {
+/**
+ * 執行挑選結果（音量門檻、喚醒詞、解析失敗的提示也在這裡）。
+ * @param {ReturnType<typeof RJPQ.chooseVoiceCommand>} choice
+ * @param {string} heard 第一候選文字，用於顯示
+ */
+function flushVoiceBuffer(choice, heard) {
     const now = Date.now();
     const since = Math.max(voiceLastFlushAt, voiceUtteranceStart - VOICE_ONSET_MARGIN_MS);
     const peak = voicePeakSince(since);
     voiceLastFlushAt = now;
     resetVoiceBuffer();
-    if (!text || !voiceEnabled) return;
-    voiceDebugLog("execute:", JSON.stringify(text), "peak:", peak);
+    if (!heard || !voiceEnabled) return;
+    voiceDebugLog("execute:", JSON.stringify(choice), "peak:", peak);
 
     if (voiceSettings.threshold > 0 && isVoiceMeterLive() && peak < voiceSettings.threshold) {
-        setVoiceStatus(`🔇 音量過低已忽略（可能是其他人的聲音）：${text}`, "ignored");
+        setVoiceStatus(`🔇 音量過低已忽略（可能是其他人的聲音）：${heard}`, "ignored");
         showVoiceToast("🔇 音量過低已忽略（可能是其他人的聲音）", "ignored");
         return;
     }
-
-    let commandText = text;
-    if (voiceSettings.wake.enabled && voiceSettings.wake.word) {
-        commandText = RJPQ.stripWakeWord(text, voiceSettings.wake.word);
-        if (commandText === null) {
-            setVoiceStatus(`未以喚醒詞「${voiceSettings.wake.word}」開頭，已忽略：${text}`, "ignored");
-            return;
-        }
+    if (choice.wakeMissing) {
+        setVoiceStatus(`未以喚醒詞「${voiceSettings.wake.word}」開頭，已忽略：${heard}`, "ignored");
+        return;
     }
-
-    executeVoiceCommand(commandText);
+    if (!choice.ok) {
+        setVoiceStatus(`🎤 ${choice.reason}`, "error");
+        showVoiceToast(`🎤 ${choice.reason}`, "error");
+        return;
+    }
+    // 採用了非第一候選或讀音比對時，註明實際聽到的文字
+    const note = choice.fuzzy || choice.text !== heard ? `（聽到「${choice.text}」）` : "";
+    applyVoiceCommands(choice.commands, note);
 }
 
-/** 解析並套用一句話；回傳是否成功解析 */
-function executeVoiceCommand(text) {
-    if (isObserver || selectedColor === -1) return false;
-
-    const parsed = RJPQ.parseVoiceCommand(text);
-    if (!parsed.ok) {
-        setVoiceStatus(`🎤 ${parsed.reason}`, "error");
-        showVoiceToast(`🎤 ${parsed.reason}`, "error");
-        return false;
-    }
+/** 套用已解析的指令，只重繪一次，有變動的格子各送一次 UPDATE */
+function applyVoiceCommands(commands, note = "") {
+    if (isObserver || selectedColor === -1) return;
 
     const player = selectedColor;
     const state = { roomData, xMarkData };
     const changed = new Set();
-    const parts = parsed.commands.map(({ layer, platform, action }) => {
+    const parts = commands.map(({ layer, platform, action }) => {
         const index = RJPQ.cellIndex(layer, platform);
         const { changed: didChange, overwrote } = RJPQ.applyVoiceMark(state, index, player, action);
         if (didChange) changed.add(index);
@@ -405,10 +423,9 @@ function executeVoiceCommand(text) {
         sendToRoom({ type: 'UPDATE', index, value: roomData[index], xValue: xMarkData[index] });
     }
 
-    const summary = `🎤 ${parts.join("、")}`;
+    const summary = `🎤 ${parts.join("、")}${note}`;
     setVoiceStatus(`✓ ${summary}`, "ok");
     showVoiceToast(summary, "ok");
-    return true;
 }
 
 /* ---------- 音量門檻 ---------- */

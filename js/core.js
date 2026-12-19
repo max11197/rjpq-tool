@@ -349,6 +349,7 @@
     // 「零」放在層數位置代表第 10 層（同快捷鍵的 0）。
     // 實測：Chrome 中文辨識會把「一一」與「十一」都轉成「11」，「十四」→「14」、「二十一」→「21」，
     // 因此第 10 層只能用「零一」「十層一」"ten one" 這類不會被轉成兩位數的說法。
+    // 這裡只放「真正的數字字」；同音字放在 VOICE_SOUND_GROUPS，只在讀音比對（fuzzy）時使用。
     const VOICE_NUMBER_WORDS = {
         '零': 0, '〇': 0, 'zero': 0,
         '一': 1, '壹': 1, '幺': 1, '么': 1,
@@ -357,33 +358,49 @@
         '四': 4, '肆': 4,
         '五': 5, '六': 6, '七': 7, '八': 8, '九': 9,
         '十': 10, '拾': 10,
-        // 常見誤聽的同音字（例如「八四」→「巴士」）
-        '依': 1, '衣': 1, '醫': 1,
-        '山': 3, '衫': 3,
-        '是': 4, '士': 4, '事': 4, '試': 4, '死': 4, '寺': 4, '似': 4,
-        '舞': 5, '武': 5, '午': 5,
-        '溜': 6, '流': 6, '留': 6, '劉': 6,
-        '期': 7, '妻': 7, '漆': 7,
-        '巴': 8, '吧': 8, '爸': 8, '把': 8, '拔': 8,
-        '酒': 9, '久': 9, '就': 9, '舊': 9,
-        '時': 10, '石': 10, '實': 10,
-        'one': 1, 'won': 1,
-        'two': 2, 'to': 2, 'too': 2,
-        'three': 3, 'tree': 3,
-        'four': 4, 'for': 4, 'fore': 4,
+        'one': 1, 'two': 2, 'three': 3, 'four': 4,
         'five': 5, 'six': 6, 'seven': 7, 'eight': 8, 'nine': 9,
         'ten': 10
     };
 
-    // 動作詞（同音字一併收錄）
+    // 動作詞（只放正式說法；同音字在 VOICE_SOUND_GROUPS）
     const VOICE_ACTION_WORDS = {
-        '叉': 'x', '差': 'x', '插': 'x', '岔': 'x', '查': 'x', '茶': 'x', '察': 'x',
-        'x': 'x', 'ex': 'x', 'cross': 'x',
-        '消': 'clear', '銷': 'clear', '销': 'clear', '宵': 'clear', '蕭': 'clear', '萧': 'clear',
-        '簫': 'clear', '霄': 'clear', '硝': 'clear', '削': 'clear',
-        '小': 'clear', '曉': 'clear', '笑': 'clear', '校': 'clear', '效': 'clear',
-        '取消': 'clear', '清除': 'clear', 'clear': 'clear', 'cancel': 'clear', 'delete': 'clear'
+        '叉': 'x', 'x': 'x', 'ex': 'x', 'cross': 'x',
+        '消': 'clear', '取消': 'clear', '清除': 'clear',
+        'clear': 'clear', 'cancel': 'clear', 'delete': 'clear'
     };
+
+    // 英文同音字（讀音比對時使用）
+    const VOICE_SOUND_WORDS_EN = {
+        'won': 1, 'to': 2, 'too': 2, 'tree': 3, 'for': 4, 'fore': 4
+    };
+
+    // 讀音像數字或動作的常用字（讀音比對時使用），由 tools/gen_voice_sounds.py 產生，請勿手改。
+    // 規則：Big5 常用字的主要讀音；yi→1、er→2、san/shan→3、si/shi 非二聲→4、wu→5、liu→6、qi→7、
+    // ba→8、jiu→9、shi/si 二聲→10、ling→0、cha→X、xiao→清除（台灣口音 s/sh 不分，所以「巴士」→ 八四）。
+    // <voice-sounds:begin>
+    const VOICE_SOUND_GROUPS = {
+        0: "令另伶泠昤玲苓凌羚翎聆蛉陵菱鈴綾領蔆鴒嶺齡櫺靈",
+        1: "乙已弋刈以亦伊圯夷屹衣佚役抑沂矣迆邑依佾宜怡易咦咿奕姨帟弈疫羿迤倚栘浥益胰訑偯異痍移翌揖椅貽軼逸意溢睪義肄裔詣飴旖漪疑蜴億儀毅誼劓噫憶縊遺頤翳翼臆彝醫鎰繹藝蟻議譯囈懿驛",
+        2: "儿而耳兒洱爾餌邇",
+        3: "山汕刪杉姍疝芟柵珊舢衫扇訕閃陝傘散善跚煽潸擅膳糝縿繕羶贍鱔",
+        4: "士尸巳氏世仕司史失市矢示寺式死似私豕事侍使兕始姒泗祀虱室屎屍思恃拭施是柿師舐匙耜豉逝斯絲視勢嗜嗣弒溼獅筮試詩軾飼飾誓嘶奭廝撕蝨適駟駛噬濕螫釋鷥",
+        5: "兀勿午毋戊伍圬汙污吾吳巫武物侮屋唔悟捂烏務晤梧無嗚塢蜈寤舞誣誤嫵憮蕪鎢霧騖鵡鼯",
+        6: "柳流琉留硫溜榴遛劉瘤瀏霤餾",
+        7: "乞企圻岐杞汽迄其奇妻歧泣祁俟契柒砌祈祇氣耆訖豈起崎悽戚啟棄淇淒畦期棲棋欺琪琦萋祺旗漆綺齊慼槭器憩磧錡蹊臍騎麒鰭",
+        8: "巴叭扒吧把拔爸芭疤捌笆耙跋靶罷霸壩灞",
+        9: "久臼灸玖究咎疚糾柩赳韭酒救啾就廄揪舅鳩舊",
+        10: "石食時塒實蝕識",
+        'x': "岔查差茶插搽詫察",
+        'clear': "小孝肖哮宵效校笑崤梟淆逍傚硝詨嘐嘯銷霄曉蕭篠簫瀟囂驍"
+    };
+    // <voice-sounds:end>
+
+    const VOICE_SOUND_CHARS = {};
+    for (const [value, chars] of Object.entries(VOICE_SOUND_GROUPS)) {
+        const v = /^\d+$/.test(value) ? Number(value) : value;
+        for (const ch of chars) VOICE_SOUND_CHARS[ch] = v;
+    }
 
     // 可省略的修飾字，視為分隔符號（長的放前面）
     const VOICE_FILLERS = ['平台', '第', '層', '层', '號', '号', '格'];
@@ -415,8 +432,18 @@
         return nums;
     }
 
-    /** 斷詞：回傳 token 陣列，遇到無法辨識的字回傳 { error } */
-    function tokenizeVoice(text) {
+    /** 詞 → token（數字或動作），找不到回傳 null */
+    function wordToken(word, fuzzy) {
+        if (word in VOICE_NUMBER_WORDS) return { type: 'num', value: VOICE_NUMBER_WORDS[word] };
+        if (word in VOICE_ACTION_WORDS) return { type: 'act', value: VOICE_ACTION_WORDS[word] };
+        if (!fuzzy) return null;
+        const v = word in VOICE_SOUND_WORDS_EN ? VOICE_SOUND_WORDS_EN[word] : VOICE_SOUND_CHARS[word];
+        if (v === undefined) return null;
+        return typeof v === 'number' ? { type: 'num', value: v } : { type: 'act', value: v };
+    }
+
+    /** 斷詞：回傳 token 陣列，遇到無法辨識的字回傳 { error }；fuzzy 時同音字也算 */
+    function tokenizeVoice(text, fuzzy) {
         const s = normalizeVoiceText(text);
         const tokens = [];
         let i = 0;
@@ -433,17 +460,17 @@
 
             if (/[a-z]/.test(ch)) {
                 const word = s.slice(i).match(/^[a-z]+/)[0];
-                if (word in VOICE_NUMBER_WORDS) tokens.push({ type: 'num', value: VOICE_NUMBER_WORDS[word] });
-                else if (word in VOICE_ACTION_WORDS) tokens.push({ type: 'act', value: VOICE_ACTION_WORDS[word] });
-                else return { error: `不認得「${word}」` };
+                const tok = wordToken(word, fuzzy);
+                if (!tok) return { error: `不認得「${word}」` };
+                tokens.push(tok);
                 i += word.length;
                 continue;
             }
 
-            const phrase = VOICE_CJK_PHRASES.find(w => s.startsWith(w, i));
-            if (!phrase) return { error: `不認得「${ch}」` };
-            if (phrase in VOICE_NUMBER_WORDS) tokens.push({ type: 'num', value: VOICE_NUMBER_WORDS[phrase] });
-            else tokens.push({ type: 'act', value: VOICE_ACTION_WORDS[phrase] });
+            const phrase = VOICE_CJK_PHRASES.find(w => s.startsWith(w, i)) || ch;
+            const tok = wordToken(phrase, fuzzy);
+            if (!tok) return { error: `不認得「${ch}」` };
+            tokens.push(tok);
             i += phrase.length;
         }
         return { tokens };
@@ -452,14 +479,15 @@
     /**
      * 解析語音指令：「層數 平台 [動作]」可重複，例如「一一 二三 叉 三四」。
      * 任何一處不合法就整句拒絕，避免誤標。
+     * @param {{ fuzzy?: boolean }} options fuzzy：同音字也當成數字／動作（讀音比對）
      * @returns {{ ok: true, commands: { layer: number, platform: number, action: 'o'|'x'|'clear' }[] }
      *         | { ok: false, reason: string }}
      */
-    function parseVoiceCommand(transcript) {
+    function parseVoiceCommand(transcript, { fuzzy = false } = {}) {
         const shown = String(transcript ?? '').trim();
         const fail = (why) => ({ ok: false, reason: `無法辨識：${shown || '（空白）'}${why ? `（${why}）` : ''}` });
 
-        const { tokens, error } = tokenizeVoice(shown);
+        const { tokens, error } = tokenizeVoice(shown, fuzzy);
         if (error) return fail(error);
         if (tokens.length === 0) return fail('');
 
@@ -501,6 +529,50 @@
             i++;
         }
         return t.slice(i).replace(/^[^\p{L}\p{N}]+/u, '');
+    }
+
+    /**
+     * 多段辨識結果的候選組合：segments[i] 為第 i 段的候選文字（依可信度排序），
+     * 回傳依「名次總和」排序的完整句子，最多 limit 句。
+     */
+    function voiceCandidates(segments, limit = 30) {
+        let combos = [{ parts: [], rank: 0 }];
+        for (const alts of segments) {
+            const list = (alts.length ? alts : ['']).slice(0, 5);
+            const next = [];
+            for (const c of combos) {
+                list.forEach((alt, r) => next.push({ parts: [...c.parts, alt], rank: c.rank + r }));
+            }
+            next.sort((a, b) => a.rank - b.rank);
+            combos = next.slice(0, limit);
+        }
+        const seen = new Set();
+        const result = [];
+        for (const c of combos) {
+            const text = c.parts.map(t => String(t).trim()).filter(Boolean).join(' ');
+            if (!seen.has(text)) { seen.add(text); result.push(text); }
+        }
+        return result;
+    }
+
+    /**
+     * 從候選句子挑出要執行的指令：先用嚴格比對試過所有候選，都不行才用讀音比對。
+     * 有喚醒詞時，沒以喚醒詞開頭的候選會被排除。
+     * @returns {{ ok: boolean, commands?: any[], reason?: string, text: string, fuzzy?: boolean, wakeMissing?: boolean }}
+     *   text 為採用的原始候選句
+     */
+    function chooseVoiceCommand(texts, { wakeWord = '' } = {}) {
+        const items = texts
+            .map(text => ({ text, command: wakeWord ? stripWakeWord(text, wakeWord) : text }))
+            .filter(item => item.command !== null);
+        if (items.length === 0) return { ok: false, wakeMissing: !!wakeWord, reason: '無法辨識：（空白）', text: texts[0] ?? '' };
+        for (const fuzzy of [false, true]) {
+            for (const item of items) {
+                const result = parseVoiceCommand(item.command, { fuzzy });
+                if (result.ok) return { ...result, text: item.text, fuzzy };
+            }
+        }
+        return { ...parseVoiceCommand(items[0].command, { fuzzy: true }), text: items[0].text };
     }
 
     /**
@@ -560,7 +632,7 @@
         getPlayerPath, formatPath,
         analyzeRow, analyzeBoard, getPlayerRoute, routeProgress, findOverwrites,
         shortcutLayer, shortcutIndex,
-        parseVoiceCommand, stripWakeWord, applyVoiceMark,
+        parseVoiceCommand, stripWakeWord, voiceCandidates, chooseVoiceCommand, applyVoiceMark,
         filterRoomCode
     };
 });

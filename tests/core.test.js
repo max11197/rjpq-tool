@@ -408,16 +408,13 @@ describe('語音指令 parseVoiceCommand', () => {
         [['十一', '101', 'ten one', '第十層一號', '10層1', '10 1', '十層一', '零一', '01', '0 1', '〇一', 'zero one'], [cmd(10, 1)]],
         [['十四', '104', 'Ten Four', '零四', '04'], [cmd(10, 4)]],
         [['零二 叉 03 消', '02x 03 取消'], [cmd(10, 2, 'x'), cmd(10, 3, 'clear')]],
-        [['一一 叉', '一一叉', '11 x', '一一 差', '11x', 'one one cross', '11 查', '一一茶'], [cmd(1, 1, 'x')]],
-        [['一一 消', '11 取消', 'one one clear', '一一清除', '11 cancel', '11 小', '11笑', '一一 校'], [cmd(1, 1, 'clear')]],
+        [['一一 叉', '一一叉', '11 x', '11x', 'one one cross'], [cmd(1, 1, 'x')]],
+        [['一一 消', '11 取消', 'one one clear', '一一清除', '11 cancel'], [cmd(1, 1, 'clear')]],
         [['一一 二三 叉 三四', '11 23x 34'], [cmd(1, 1), cmd(2, 3, 'x'), cmd(3, 4)]],
         [['十四 消 九二', '104 消 92'], [cmd(10, 4, 'clear'), cmd(9, 2)]],
-        [['兩參', 'to tree', 'two three'], [cmd(2, 3)]],
+        [['兩參', 'two three'], [cmd(2, 3)]],
         [['1121'], [cmd(1, 1), cmd(2, 1)]],
-        [['第五層第二平台'], [cmd(5, 2)]],
-        [['巴士', '八四', '吧是'], [cmd(8, 4)]],
-        [['酒衣 叉'], [cmd(9, 1, 'x')]],
-        [['舞山 小'], [cmd(5, 3, 'clear')]]
+        [['第五層第二平台'], [cmd(5, 2)]]
     ];
     for (const [inputs, expected] of cases) {
         for (const input of inputs) {
@@ -443,6 +440,86 @@ describe('語音指令 parseVoiceCommand', () => {
 
     test('拒絕訊息包含原文', () => {
         assert.match(RJPQ.parseVoiceCommand('一五').reason, /一五/);
+    });
+
+    // 讀音比對：同音字只在 fuzzy 時接受
+    const fuzzyCases = [
+        [['巴士', '吧是', '八事'], [cmd(8, 4)]],
+        [['一一 差', '11 查', '一一茶', '衣衣 插'], [cmd(1, 1, 'x')]],
+        [['11 小', '11笑', '一一 校', '一一 銷'], [cmd(1, 1, 'clear')]],
+        [['to tree', '兒山'], [cmd(2, 3)]],
+        [['酒衣 叉'], [cmd(9, 1, 'x')]],
+        [['舞山 小'], [cmd(5, 3, 'clear')]],
+        [['領一'], [cmd(10, 1)]],
+        [['另四'], [cmd(10, 4)]]
+    ];
+    for (const [inputs, expected] of fuzzyCases) {
+        for (const input of inputs) {
+            test(`讀音比對「${input}」`, () => {
+                assert.deepEqual(RJPQ.parseVoiceCommand(input, { fuzzy: true }), { ok: true, commands: expected });
+                assert.equal(RJPQ.parseVoiceCommand(input).ok, false, '嚴格比對不接受同音字');
+            });
+        }
+    }
+
+    test('讀音比對：s/sh 不分，二聲歸 10、其餘歸 4', () => {
+        assert.deepEqual(RJPQ.parseVoiceCommand('時一', { fuzzy: true }).commands, [cmd(10, 1)]);
+        assert.deepEqual(RJPQ.parseVoiceCommand('七是', { fuzzy: true }).commands, [cmd(7, 4)]);
+        assert.deepEqual(RJPQ.parseVoiceCommand('期死', { fuzzy: true }).commands, [cmd(7, 4)]);
+    });
+
+    test('讀音比對仍維持整句嚴格結構', () => {
+        assert.equal(RJPQ.parseVoiceCommand('你好', { fuzzy: true }).ok, false);
+        assert.equal(RJPQ.parseVoiceCommand('其實', { fuzzy: true }).ok, false, '7, 10 → 平台不合法');
+    });
+});
+
+describe('語音候選 voiceCandidates / chooseVoiceCommand', () => {
+    const cmd = (layer, platform, action = 'o') => ({ layer, platform, action });
+
+    test('依名次總和排序組合多段候選', () => {
+        assert.deepEqual(RJPQ.voiceCandidates([['一一', '依依'], ['叉', '差']]),
+            ['一一 叉', '一一 差', '依依 叉', '依依 差']);
+        assert.deepEqual(RJPQ.voiceCandidates([['a']]), ['a']);
+        assert.deepEqual(RJPQ.voiceCandidates([]), ['']);
+    });
+
+    test('去除重複並限制數量', () => {
+        assert.deepEqual(RJPQ.voiceCandidates([['11', '11 ']]), ['11']);
+        const many = RJPQ.voiceCandidates([['1', '2', '3', '4', '5'], ['1', '2', '3', '4', '5'], ['1', '2', '3', '4', '5']], 10);
+        assert.equal(many.length, 10);
+        assert.equal(many[0], '1 1 1');
+    });
+
+    test('先用嚴格比對試完所有候選，才用讀音比對', () => {
+        const r = RJPQ.chooseVoiceCommand(['巴士', '八四']);
+        assert.equal(r.ok, true);
+        assert.equal(r.text, '八四');
+        assert.equal(r.fuzzy, false);
+        assert.deepEqual(r.commands, [cmd(8, 4)]);
+    });
+
+    test('所有候選都只能靠讀音時採用讀音比對', () => {
+        const r = RJPQ.chooseVoiceCommand(['巴士', '巴是嗎']);
+        assert.deepEqual([r.ok, r.text, r.fuzzy], [true, '巴士', true]);
+    });
+
+    test('跳過無法解析的第一候選', () => {
+        const r = RJPQ.chooseVoiceCommand(['一五', '一四']);
+        assert.deepEqual([r.ok, r.text], [true, '一四']);
+    });
+
+    test('全部失敗時回傳第一候選的原因', () => {
+        const r = RJPQ.chooseVoiceCommand(['你好', '一五']);
+        assert.equal(r.ok, false);
+        assert.match(r.reason, /你好/);
+    });
+
+    test('喚醒詞：排除沒以喚醒詞開頭的候選', () => {
+        const r = RJPQ.chooseVoiceCommand(['一一', '標記 一二'], { wakeWord: '標記' });
+        assert.deepEqual([r.ok, r.text, r.commands], [true, '標記 一二', [cmd(1, 2)]]);
+        const miss = RJPQ.chooseVoiceCommand(['一一'], { wakeWord: '標記' });
+        assert.deepEqual([miss.ok, miss.wakeMissing], [false, true]);
     });
 });
 

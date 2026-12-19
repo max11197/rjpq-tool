@@ -67,8 +67,9 @@
 ## 語音輸入（`voice.js`）
 
 - 指令格式「層數 平台 [動作]」，一句可多組：`一一`＝第 1 層 1 號 O、`一一 叉`＝X、`一一 消`＝清除自己的標記；第 10 層說 `零一`～`零四`（層數位置的 0 / 零 / 〇 / zero 視為 10，同快捷鍵）或 `十層一`、`ten one`（「十」就是 10 這個 token，**不做十一 = 11 的十進位換算**）。動作只作用於前一組；沒說動作就是 O，不看 X 模式勾選。
-- `RJPQ.parseVoiceCommand(text)` → `{ ok, commands: [{ layer, platform, action: 'o'|'x'|'clear' }] }` 或 `{ ok: false, reason }`。中英數字、同音字（含實測誤聽，如「八四」→「巴士」）、動作詞表都在 `core.js` 的 `VOICE_*` 常數；`第/層/號/格/平台` 當分隔符號；阿拉伯數字 `10` 後接 1~4 或結尾視為 10，其餘逐位切開。任何一處不合法**整句拒絕**。
+- `RJPQ.parseVoiceCommand(text)` → `{ ok, commands: [{ layer, platform, action: 'o'|'x'|'clear' }] }` 或 `{ ok: false, reason }`。正式數字與動作詞在 `VOICE_NUMBER_WORDS` / `VOICE_ACTION_WORDS`（只放真正的數字字）；同音字在 `VOICE_SOUND_GROUPS`，只在 `parseVoiceCommand(text, { fuzzy: true })` 讀音比對時使用。`VOICE_SOUND_GROUPS` 由 `tools/gen_voice_sounds.py`（需 `pip install pypinyin`，只有產生時需要）從 Big5 常用字的主要讀音產生，寫在 `core.js` 的 `<voice-sounds:begin/end>` 標記之間，**不要手改**，要調規則改腳本再重跑；台灣口音 s/sh 不分，所以 si/shi 二聲歸 10、其餘歸 4（「巴士」→ 八四）；`第/層/號/格/平台` 當分隔符號；阿拉伯數字 `10` 後接 1~4 或結尾視為 10，其餘逐位切開。任何一處不合法**整句拒絕**。
 - `RJPQ.applyVoiceMark(state, index, player, action)`：與執行次數無關的直接寫入（重複說不會變成取消），**不經 `overwriteWarning`、不跳確認框**，可覆蓋他人；回傳 `{ changed, overwrote }`。執行完一句只 `renderPlatforms()` 一次，有變動的格子各送一次 `UPDATE`。結果用中性色的 `showVoiceToast`（不是紅色的 `showToast`）。
+- 多候選：辨識設 `maxAlternatives = 5`，每段結果保留所有候選（`voiceSegments` / `voiceInterimSegs`）。執行時 `RJPQ.voiceCandidates(segments)` 依名次總和組出候選句，`RJPQ.chooseVoiceCommand(texts, { wakeWord })` **先用嚴格比對試完所有候選，都不行才用讀音比對**，並處理喚醒詞。採用非第一候選或讀音比對時，提示會加註「（聽到「…」）」。Chrome 不一定真的回傳多個候選（尤其 interim），以除錯模式印出的 final 陣列為準。
 - 只處理本機：只寫入 `selectedColor`，不轉送語音或文字。開啟前必須已選玩家；觀察模式隱藏語音列。
 - 輸入延遲 `voiceDelay`（300~3000ms，預設 800）：任何 interim/final 結果都重新計時，到期才執行。Chrome 的 final 常在說完 1~2 秒後才來，所以到期時若「已累積的 final + 目前 interim」能解析成指令就直接執行，並重啟辨識（丟掉之後才到的 final，避免重複）；interim 無法解析就只執行已累積的 final，或繼續等。
 - 音量門檻 `voiceThreshold`（0~100，0 = 關閉）：另開一路 `getUserMedia`（echoCancellation/noiseSuppression），由 AudioWorklet（Blob URL 載入）每 50ms 回報 RMS，換算為 -60dB→0、0dB→100。執行時取「這句話第一個結果前 1.5 秒起（但不早於上次執行）」的最大音量，低於門檻就丟棄。音量偵測沒在運作（例如被拒絕權限）時不套用門檻。
