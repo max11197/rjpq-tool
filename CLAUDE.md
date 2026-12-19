@@ -77,7 +77,7 @@
 - 自動重啟：`onend` 時若使用者沒關閉就約 300ms 後 `start()`；`network` 錯誤以 1/2/4/8/16 秒退避，最多 5 次；`not-allowed` / `service-not-allowed` / `audio-capture` 直接關閉。
 - 設定存在 `localStorage`：`rjpq.voiceLang`、`rjpq.voiceDelay`、`rjpq.voiceThreshold`、`rjpq.voiceWakeWord`（JSON `{ enabled, word }`）。設 `rjpq.voiceDebug` 為任意值時，console 會印出每次 final 的原始文字。
 - 快捷鍵 `V` 開關（主頁與懸浮視窗）；懸浮視窗標題旁有 🎤 收音指示（`syncPopupVoice()`），點擊也能開關。
-- **實測結論（Chrome zh-TW）**：「一一」與「十一」都輸出 `11`、「十四」→ `14`、「二十一」→ `21`，兩者無法分辨，所以 `11`～`14` 一律是第 1 層，第 10 層改說「零一」～「零四」；說明文字要警告不要說「十一」～「十四」。「零一」「十層一」的實際輸出尚未逐一實測，但 `01` / `零一` / `0 1` / `10層1` / `十層一` 都能正確解析；若辨識器丟掉開頭的 0 只剩 `1`，會因缺少平台而整句拒絕，不會誤標。Chrome 的語音辨識不吃 `--use-file-for-fake-audio-capture`，無法用 TTS 音檔自動化測試。
+- **實測結論（Chrome zh-TW）**：「一一」與「十一」都輸出 `11`、「十四」→ `14`、「二十一」→ `21`，兩者無法分辨，所以 `11`～`14` 一律是第 1 層，第 10 層改說「零一」～「零四」；說明文字要警告不要說「十一」～「十四」。「零一」實測輸出 `01`，解析正確；「十層一」尚未實測，但 `10層1` / `十層一` 都能解析。若辨識器丟掉開頭的 0 只剩 `1`，會因缺少平台而整句拒絕，不會誤標。Chrome 的語音辨識不吃 `--use-file-for-fake-audio-capture`，無法用 TTS 音檔自動化測試。
 - 自動化測試做法：以 CDP `Page.addScriptToEvaluateOnNewDocument` 注入假的 `SpeechRecognition`（手動觸發 `onresult`/`onend`/`onerror`）與假的 `getUserMedia`（OscillatorNode + GainNode 控制音量）。注意被測分頁若在背景，計時器會被節流。
 
 ## 開發慣例
