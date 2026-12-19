@@ -623,7 +623,12 @@ function copyRoomCode() {
     const code = document.getElementById('roomCodeDisplay').innerText;
     if (code === '------') return;
 
-    navigator.clipboard.writeText(code).then(() => {
+    // 複製完整網址（不帶 obs，讓隊友以玩家身分加入）
+    const url = new URL(window.location.href);
+    url.searchParams.delete('obs');
+    url.hash = '';
+
+    navigator.clipboard.writeText(url.toString()).then(() => {
         const label = document.querySelector('.room-label');
         const originalText = label.innerText;
         label.innerText = "已複製！";
@@ -633,7 +638,7 @@ function copyRoomCode() {
             label.style.color = "";
         }, 1500);
     }).catch(err => {
-        console.error('無法複製房號: ', err);
+        console.error('無法複製網址:', err);
     });
 }
 
