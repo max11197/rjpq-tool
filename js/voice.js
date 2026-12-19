@@ -716,6 +716,9 @@ function initVoiceUI() {
         bar.style.display = 'none';
         const intro = document.querySelector('.instruction-voice');
         if (intro) intro.style.display = 'none';
+        const keyItem = [...document.querySelectorAll('.instruction-item')]
+            .find(el => el.querySelector('.key')?.textContent.trim() === 'V');
+        if (keyItem) keyItem.style.display = 'none';
         return;
     }
 
