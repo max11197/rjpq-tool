@@ -1,6 +1,7 @@
 let peer = null;
 let connections = []; // 作為 Host 時維護所有連線
 let hostConn = null;  // 作為 Client 時維護與 Host 的連線
+let isIntentionalDisconnect = false;
 
 const PEER_PREFIX = "rjpq-room-v1-";
 // 注意：roomCode 來自 main.js
@@ -27,8 +28,8 @@ function tryToBeHost() {
     const hostPeerId = PEER_PREFIX + roomCode;
     const conn = peer.connect(hostPeerId, {
         metadata: {
-            isObserver: typeof isObserver !== 'undefined' ? isObserver : false,
-            password: typeof roomPwd !== 'undefined' ? roomPwd : ""
+            isObserver: isObserver,
+            password: roomPwd
         }
     });
 
@@ -61,7 +62,7 @@ function setupAsHost(hostPeerId) {
 
     peer.on('connection', (conn) => {
         const connPwd = (conn.metadata && conn.metadata.password) || "";
-        const expectedPwd = typeof roomPwd !== 'undefined' ? roomPwd : "";
+        const expectedPwd = roomPwd || "";
         if (connPwd !== expectedPwd) {
             console.log("連線被拒絕: 密碼錯誤");
             conn.on('open', () => {
@@ -78,7 +79,7 @@ function setupAsHost(hostPeerId) {
         updatePeerCount();
 
         conn.on('open', () => {
-            conn.send({ type: 'INIT', data: roomData, xData: typeof xMarkData !== 'undefined' ? xMarkData : [] });
+            conn.send({ type: 'INIT', data: roomData, xData: xMarkData });
         });
 
         conn.on('data', (data) => handleData(data, conn));
@@ -103,8 +104,8 @@ function setupAsClient(conn) {
     conn.on('data', (data) => handleData(data));
 
     conn.on('close', () => {
-        // 只有不是因為滿員斷開的才 reload
-        if (!window.isRoomFullExited) {
+        // 密碼錯誤等主動斷線不 reload
+        if (!isIntentionalDisconnect) {
             updateStatus("offline", "與連線中心斷開，請重新整理");
             location.reload();
         }
@@ -112,64 +113,33 @@ function setupAsClient(conn) {
 }
 
 function handleData(payload, fromConn = null) {
-    console.log("收到資料:", payload.type);
-
-    // 防禦性驗證：確保 payload 是物件
-    if (!payload || typeof payload !== 'object') return;
+    if (!RJPQ.isValidMessage(payload)) return;
+    const state = { roomData, xMarkData };
 
     switch (payload.type) {
         case 'INIT':
-            // 驗證：必須是長度為 40 的陣列，值在 0~4 之間
-            if (!Array.isArray(payload.data) || payload.data.length !== 40) return;
-            if (!payload.data.every(v => Number.isInteger(v) && v >= 0 && v <= 4)) return;
-            roomData = payload.data;
-            if (payload.xData && Array.isArray(payload.xData) && payload.xData.length === 40) {
-                if (typeof xMarkData !== 'undefined') xMarkData = payload.xData;
-            }
+        case 'FULL_SYNC':
+            roomData = [...payload.data];
+            if (payload.xData) xMarkData = [...payload.xData];
             renderPlatforms();
+            if (payload.type === 'FULL_SYNC' && isHost) {
+                broadcast({ type: 'FULL_SYNC', data: roomData, xData: xMarkData }, fromConn);
+            }
             break;
         case 'UPDATE':
-            // 驗證：index 必須在 0~39，value 必須在 0~4
-            if (!Number.isInteger(payload.index) || payload.index < 0 || payload.index > 39) return;
-            if (!Number.isInteger(payload.value) || payload.value < 0 || payload.value > 4) return;
-            roomData[payload.index] = payload.value;
-            if (payload.xValue !== undefined && typeof xMarkData !== 'undefined') {
-                xMarkData[payload.index] = payload.xValue;
-            }
-            synchronizeColRules(payload.index, payload.value);
+            RJPQ.applyRemoteUpdate(state, payload.index, payload.value, payload.xValue);
             renderPlatforms();
-
             if (isHost) {
                 broadcast({ type: 'UPDATE', index: payload.index, value: payload.value, xValue: payload.xValue }, fromConn);
             }
             break;
         case 'RESET':
-            roomData = Array(40).fill(4);
-            if (typeof xMarkData !== 'undefined') {
-                xMarkData.fill(0);
-            }
+            RJPQ.resetBoard(state);
             renderPlatforms();
             if (isHost) broadcast({ type: 'RESET' }, fromConn);
             break;
-        case 'FULL_SYNC':
-            if (!Array.isArray(payload.data) || payload.data.length !== 40) return;
-            roomData = [...payload.data];
-            if (payload.xData && Array.isArray(payload.xData) && payload.xData.length === 40) {
-                if (typeof xMarkData !== 'undefined') xMarkData = [...payload.xData];
-            }
-            if (typeof renderPlatforms === 'function') renderPlatforms();
-            if (isHost && typeof broadcast === 'function') {
-                broadcast({ type: 'FULL_SYNC', data: payload.data, xData: payload.xData }, fromConn);
-            }
-            break;
-        case 'FULL':
-            window.isRoomFullExited = true;
-            updateStatus("offline", "❌ 該房間已達限制");
-            alert("該房間已滿，限制進入。");
-            if (hostConn) hostConn.close();
-            break;
         case 'WRONG_PWD':
-            window.isRoomFullExited = true;
+            isIntentionalDisconnect = true;
             updateStatus("offline", "❌ 密碼錯誤，拒絕連線");
             alert("房間密碼錯誤！");
             window.location.href = "?";
@@ -184,4 +154,18 @@ function broadcast(msg, excludeConn = null) {
             conn.send(msg);
         }
     });
+}
+
+/** 將本機產生的變更送給房間內其他人（Host 廣播、Client 送往 Host） */
+function sendToRoom(payload) {
+    if (isHost) {
+        broadcast(payload);
+    } else if (hostConn && hostConn.open) {
+        hostConn.send(payload);
+    }
+}
+
+/** 送出本機整份盤面 */
+function sendFullSync() {
+    sendToRoom({ type: 'FULL_SYNC', data: roomData, xData: xMarkData });
 }
