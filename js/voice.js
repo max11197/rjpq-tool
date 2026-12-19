@@ -18,11 +18,12 @@ const VOICE_STORAGE = {
 };
 const VOICE_DELAY_RANGE = { min: 300, max: 3000, default: 800 };
 const VOICE_THRESHOLD_RANGE = { min: 0, max: 100, default: 25 }; // 0 = 關閉音量門檻
-const VOICE_RESTART_MS = 150;
-const VOICE_STALL_MS = 8000;         // 收到說話音量後這麼久都沒有任何辨識事件，視為卡住並重啟
+const VOICE_RESTART_MS = 50;
+const VOICE_STALL_MS = 5000;         // 有人說話後這麼久都沒有任何辨識結果，視為卡住並重啟
+const VOICE_STALL_TAIL_MS = 1500;    // 上一個結果之後這段時間內的音量算是上一句的尾巴，不算新的說話
 const VOICE_IDLE_RESTART_MS = 60000; // 完全沒有辨識事件這麼久，也重啟一次
-const VOICE_SPEECH_LEVEL = 30;
-const VOICE_MAX_ALTERNATIVES = 5;    // 每段辨識結果要求的候選數       // 音量門檻關閉時，判斷「有人在說話」用的音量
+const VOICE_SPEECH_LEVEL = 30;       // 音量門檻關閉時，判斷「有人在說話」用的音量
+const VOICE_MAX_ALTERNATIVES = 5;    // 每段辨識結果要求的候選數
 const VOICE_NETWORK_RETRY_MAX = 5;
 const VOICE_LEVEL_HISTORY_MS = 10000;
 const VOICE_ONSET_MARGIN_MS = 1500; // 第一個辨識結果之前多少時間內的音量也算進這句話
@@ -37,12 +38,17 @@ let voiceRestartAt = 0;      // 預定重啟時間（背景分頁計時器會被
 let voiceNetworkRetries = 0;
 let voiceNextRestartMs = VOICE_RESTART_MS;
 let voiceLastRecEventAt = 0; // 最近一次收到任何辨識事件的時間（卡住偵測用）
+let voiceLastResultAt = 0;   // 最近一次收到辨識結果（或辨識開始）的時間（卡住偵測用）
 let voiceWatchdogTimer = null;
 
 // 輸入延遲：停頓 voiceDelay 毫秒才執行緩衝區
 // 每段辨識結果保留多個候選（依可信度排序），執行時由 RJPQ.chooseVoiceAnswer 挑選
 let voiceSegments = [];      // final 結果：string[][]
 let voiceInterimSegs = [];   // 目前的 interim 結果：string[][]
+let voiceInterimLast = null; // 目前 interim 最後一段：{ index, text }（text 為第一候選）
+// interim 提前執行後不重啟辨識（重啟期間說的話會漏掉），改記住已執行到哪一段：
+// 同一段之後才到的 final 只取多出來的部分，避免重複執行
+let voiceConsumed = null;    // { index, text }
 let voiceDeadline = 0;     // 0 = 沒有等待中的緩衝
 let voiceFlushTimer = null;
 let voiceUtteranceStart = 0;
@@ -191,7 +197,8 @@ function startRecognition() {
     rec.onerror = (e) => { if (alive("error", e.error)) handleVoiceError(e); };
     rec.onend = () => { if (alive("end")) handleVoiceEnd(); };
     recognition = rec;
-    voiceLastRecEventAt = Date.now();
+    voiceConsumed = null;
+    voiceLastRecEventAt = voiceLastResultAt = Date.now();
     try {
         rec.start();
     } catch (e) {
@@ -218,17 +225,22 @@ function restartRecognition(reason) {
     scheduleRecognitionRestart();
 }
 
-/** 卡住偵測：有人說話卻一直沒有辨識事件，或太久完全沒事件，就重啟 */
+/**
+ * 卡住偵測：有人說話後 VOICE_STALL_MS 都沒有辨識「結果」就重啟
+ * （Chrome 卡住時可能仍持續送 speechstart/speechend，所以只看結果），
+ * 太久完全沒事件也重啟。
+ */
 function checkVoiceStall() {
     if (!voiceEnabled || voiceRestartTimer) return;
-    const idle = Date.now() - voiceLastRecEventAt;
-    if (idle > VOICE_IDLE_RESTART_MS) {
+    const now = Date.now();
+    if (now - voiceLastRecEventAt > VOICE_IDLE_RESTART_MS) {
         restartRecognition("長時間沒有辨識事件");
         return;
     }
-    if (idle < VOICE_STALL_MS || !isVoiceMeterLive()) return;
+    if (!isVoiceMeterLive()) return;
     const speechLevel = voiceSettings.threshold > 0 ? voiceSettings.threshold : VOICE_SPEECH_LEVEL;
-    if (voicePeakSince(voiceLastRecEventAt) >= speechLevel) {
+    const spokeAt = voiceFirstLoudSince(voiceLastResultAt + VOICE_STALL_TAIL_MS, speechLevel);
+    if (spokeAt && now - spokeAt > VOICE_STALL_MS) {
         restartRecognition("有聲音但沒有辨識結果");
     }
 }
@@ -248,23 +260,50 @@ function topVoiceText(segments) {
     return segments.map(alts => alts[0] || "").join(" ").trim();
 }
 
+/**
+ * 已提前執行過的段落：只保留以已執行文字開頭、且多出來的部分（之後接著說的話），
+ * 其餘候選丟掉。回傳剩下的候選（可能為空）。
+ */
+function stripConsumedText(index, alts) {
+    if (!voiceConsumed || index > voiceConsumed.index) return alts;
+    if (index < voiceConsumed.index) return [];
+    const done = voiceConsumed.text.replace(/\s+/g, "");
+    const rest = [];
+    for (const alt of alts) {
+        const compact = alt.replace(/\s+/g, "");
+        if (!compact.startsWith(done)) continue;
+        const r = compact.slice(done.length);
+        if (r && !rest.includes(r)) rest.push(r);
+    }
+    return rest;
+}
+
 function handleVoiceResult(e) {
     voiceNetworkRetries = 0;
     voiceNextRestartMs = VOICE_RESTART_MS;
+    voiceLastResultAt = Date.now();
 
     const interimSegs = [];
+    let interimLast = null;
     for (let i = e.resultIndex; i < e.results.length; i++) {
         const result = e.results[i];
-        const alts = resultAlternatives(result);
+        const raw = resultAlternatives(result);
+        const alts = stripConsumedText(i, raw);
+        if (result.isFinal && voiceConsumed && i === voiceConsumed.index) {
+            voiceDebugLog("final（已提前執行）:", JSON.stringify(raw), "剩餘:", JSON.stringify(alts));
+            voiceConsumed = null; // 這段已定案，之後不會再更新
+        }
         if (alts.length === 0) continue;
         if (result.isFinal) {
             voiceDebugLog("final:", JSON.stringify(alts), "confidence:", result[0].confidence);
             voiceSegments.push(alts);
         } else {
             interimSegs.push(alts);
+            interimLast = { index: i, text: raw[0] };
         }
     }
     voiceInterimSegs = interimSegs;
+    voiceInterimLast = interimLast;
     if (interimSegs.length) voiceDebugLog("interim:", JSON.stringify(interimSegs));
 
     // 任何結果（interim 或 final）都重新計時
@@ -330,6 +369,7 @@ function runScheduledRestart() {
 function resetVoiceBuffer() {
     voiceSegments = [];
     voiceInterimSegs = [];
+    voiceInterimLast = null;
     voiceDeadline = 0;
     if (voiceFlushTimer) clearTimeout(voiceFlushTimer);
     voiceFlushTimer = null;
@@ -347,7 +387,8 @@ function chooseFromSegments(segments) {
 /**
  * 到期就執行；背景分頁的計時器可能被延後，因此音量取樣時也會呼叫。
  * Chrome 的 final 常在說完 1~2 秒後才來，所以 interim 停在同一段文字超過延遲、
- * 且能解析成指令時就直接執行，並重啟辨識丟掉之後才到的 final，避免重複執行。
+ * 且能解析成指令時就直接執行，並記住執行到哪一段（voiceConsumed），
+ * 之後才到的同一段 final 只取多出來的部分，避免重複執行；不重啟辨識，才能馬上接著說。
  */
 function checkVoiceFlush() {
     if (!voiceDeadline) return;
@@ -361,8 +402,9 @@ function checkVoiceFlush() {
         const segments = [...voiceSegments, ...voiceInterimSegs];
         const choice = chooseFromSegments(segments);
         if (choice.ok) {
+            // 記住執行到哪一段，text 是該段完整的第一候選（含之前已執行的部分）
+            if (voiceInterimLast) voiceConsumed = { ...voiceInterimLast };
             flushVoiceBuffer(choice, topVoiceText(segments));
-            restartRecognition("interim 已執行");
             return;
         }
     }
@@ -530,6 +572,14 @@ function onVoiceLevel(level) {
 
 function isVoiceMeterLive() {
     return !!voiceMeter && Date.now() - voiceLevelAt < VOICE_METER_STALE_MS;
+}
+
+/** since 之後第一次達到 level 的時間，沒有則回傳 0 */
+function voiceFirstLoudSince(since, level) {
+    for (const [t, v] of voiceLevelHistory) {
+        if (t >= since && v >= level) return t;
+    }
+    return 0;
 }
 
 function voicePeakSince(since) {
