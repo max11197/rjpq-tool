@@ -369,12 +369,13 @@ const TOAST_MS = 4000;
 /** 建立短暫提示函式：同時顯示在主頁（mainId）與懸浮視窗（popupId） */
 function createFlashMessage(mainId, popupId) {
     let timer = null;
-    return function (text) {
+    return function (text, kind = "") {
         const els = [document.getElementById(mainId)];
         const win = getStatusWindow();
         if (win) els.push(win.document.getElementById(popupId));
         for (const el of els.filter(Boolean)) {
             el.innerText = text;
+            el.dataset.kind = kind;
             el.style.display = 'block';
         }
         if (timer) clearTimeout(timer);
@@ -386,7 +387,7 @@ function createFlashMessage(mainId, popupId) {
 
 /** 警告提示（紅色，例如平台被隊友覆蓋） */
 const showToast = createFlashMessage('toast', 'pip-toast');
-/** 語音執行結果提示（中性色） */
+/** 語音執行結果提示（中性色；kind 為 ok / error / ignored 時改變外框顏色） */
 const showVoiceToast = createFlashMessage('voice-toast', 'pip-voice-toast');
 
 function shortcutBubbleElements() {
@@ -450,8 +451,12 @@ const STATUS_WINDOW_CSS = `
     .row-label.row-conflict { color: #f87171; font-weight: bold; }
     .pip-toast { display: none; background: rgba(248, 113, 113, 0.95); color: white; padding: 8px; border-radius: 8px;
         font-weight: bold; font-size: 12px; text-align: center; margin-top: 10px; }
-    .pip-voice-toast { display: none; background: rgba(51, 65, 85, 0.95); color: #e2e8f0; border: 1px solid #38bdf8; padding: 8px; border-radius: 8px;
-        font-size: 12px; text-align: center; margin-top: 10px; }
+    .pip-voice-toast { display: none; position: fixed; top: 34px; left: 8px; right: 8px; z-index: 50; pointer-events: none;
+        background: rgba(15, 23, 42, 0.97); color: #f1f5f9; border: 2px solid #38bdf8; padding: 10px 8px; border-radius: 10px;
+        font-size: 16px; font-weight: bold; line-height: 1.4; text-align: center; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.7); }
+    .pip-voice-toast[data-kind="ok"] { border-color: #4ade80; }
+    .pip-voice-toast[data-kind="error"] { border-color: #f87171; color: #fecaca; }
+    .pip-voice-toast[data-kind="ignored"] { border-color: #64748b; color: #cbd5e1; }
     .pip-bubble { display: none; background: rgba(56, 189, 248, 0.95); color: #0f172a; padding: 10px; border-radius: 8px;
         font-weight: bold; font-size: 14px; text-align: center; margin-top: 10px; box-shadow: 0 4px 10px rgba(56, 189, 248, 0.4); }
 `;
@@ -562,7 +567,7 @@ function setupStatusWindow(win) {
     voiceToast.id = "pip-voice-toast";
     voiceToast.className = "pip-voice-toast";
 
-    doc.body.replaceChildren(title, voiceRow, controls, grid, bubble, voiceToast, toast);
+    doc.body.replaceChildren(title, voiceRow, voiceToast, controls, grid, bubble, toast);
 
     win.addEventListener('keydown', createShortcutHandler(win));
     win.addEventListener('pagehide', () => {

@@ -264,7 +264,7 @@ function handleVoiceError(e) {
         case 'not-allowed':
         case 'service-not-allowed':
             stopVoice("❌ 無法使用麥克風：請允許麥克風權限，並以 https 或 localhost 開啟本頁", "error");
-            showVoiceToast("🎤 無法使用麥克風，請允許權限並以 https 或 localhost 開啟");
+            showVoiceToast("🎤 無法使用麥克風，請允許權限並以 https 或 localhost 開啟", "error");
             break;
         case 'audio-capture':
             stopVoice("❌ 找不到麥克風", "error");
@@ -362,7 +362,7 @@ function flushVoiceBuffer(text) {
 
     if (voiceSettings.threshold > 0 && isVoiceMeterLive() && peak < voiceSettings.threshold) {
         setVoiceStatus(`🔇 音量過低已忽略（可能是其他人的聲音）：${text}`, "ignored");
-        showVoiceToast("🔇 音量過低已忽略（可能是其他人的聲音）");
+        showVoiceToast("🔇 音量過低已忽略（可能是其他人的聲音）", "ignored");
         return;
     }
 
@@ -385,7 +385,7 @@ function executeVoiceCommand(text) {
     const parsed = RJPQ.parseVoiceCommand(text);
     if (!parsed.ok) {
         setVoiceStatus(`🎤 ${parsed.reason}`, "error");
-        showVoiceToast(`🎤 ${parsed.reason}`);
+        showVoiceToast(`🎤 ${parsed.reason}`, "error");
         return false;
     }
 
@@ -407,7 +407,7 @@ function executeVoiceCommand(text) {
 
     const summary = `🎤 ${parts.join("、")}`;
     setVoiceStatus(`✓ ${summary}`, "ok");
-    showVoiceToast(summary);
+    showVoiceToast(summary, "ok");
     return true;
 }
 

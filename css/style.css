@@ -740,13 +740,7 @@ body {
 
 /* --- 語音輸入 --- */
 .voice-controls {
-    /* 捲動時固定在畫面頂端 */
-    position: sticky;
-    top: 10px;
-    z-index: 900;
-    background: rgba(15, 23, 42, 0.92);
-    backdrop-filter: blur(8px);
-    -webkit-backdrop-filter: blur(8px);
+    background: rgba(15, 23, 42, 0.5);
     padding: 0.75rem 1rem;
     border-radius: 12px;
     margin-bottom: 2rem;
@@ -938,21 +932,38 @@ body {
     line-height: 1.6;
 }
 
+/* 語音結果提示：固定在畫面頂端、最上層 */
 #voice-toast {
     display: none;
     position: fixed;
-    bottom: 70px;
+    top: 20px;
     left: 50%;
     transform: translateX(-50%);
+    max-width: 90vw;
+    text-align: center;
     background: rgba(30, 41, 59, 0.95);
     color: #e2e8f0;
     border: 1px solid #38bdf8;
     padding: 10px 20px;
     border-radius: 12px;
     font-weight: bold;
-    z-index: 1001;
     box-shadow: 0 4px 15px rgba(56, 189, 248, 0.3);
     pointer-events: none;
+    z-index: 3000;
+}
+
+#voice-toast[data-kind="ok"] {
+    border-color: #4ade80;
+}
+
+#voice-toast[data-kind="error"] {
+    border-color: #f87171;
+    color: #fecaca;
+}
+
+#voice-toast[data-kind="ignored"] {
+    border-color: #64748b;
+    color: #cbd5e1;
 }
 
 /* --- 按鈕 --- */

@@ -414,7 +414,10 @@ describe('語音指令 parseVoiceCommand', () => {
         [['十四 消 九二', '104 消 92'], [cmd(10, 4, 'clear'), cmd(9, 2)]],
         [['兩參', 'to tree', 'two three'], [cmd(2, 3)]],
         [['1121'], [cmd(1, 1), cmd(2, 1)]],
-        [['第五層第二平台'], [cmd(5, 2)]]
+        [['第五層第二平台'], [cmd(5, 2)]],
+        [['巴士', '八四', '吧是'], [cmd(8, 4)]],
+        [['酒衣 叉'], [cmd(9, 1, 'x')]],
+        [['舞山 小'], [cmd(5, 3, 'clear')]]
     ];
     for (const [inputs, expected] of cases) {
         for (const input of inputs) {
