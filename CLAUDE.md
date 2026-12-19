@@ -60,7 +60,7 @@
 - 收到的訊息一律先經 `RJPQ.isValidMessage` 驗證，新增訊息類型時要同步更新它與測試。
 - 密碼不經過網路比對：密碼不同就進到不同的房間頻道。最早進房者的驗證碼與自己不同即判定密碼錯誤；Presence 列表會陸續補齊，所以進房後 3 秒內持續檢查。
 - 斷線由 supabase-js 自動重連，重連成功後重新 `SYNC_REQUEST`。
-- 盤面不寫入資料庫，全員離開即消失。Supabase 後台已關閉註冊與 Data API，publishable key 只能連 Realtime。
+- 盤面不寫入資料庫，全員離開即消失。Supabase 後台已關閉註冊；Data API 只開放 `keepalive` schema（僅 `ping()`，供 `.github/workflows/supabase-keepalive.yml` 每天呼叫，避免免費專案因 7 天沒有資料庫查詢被暫停，Realtime 不算查詢）。
 
 ## 懸浮視窗
 
