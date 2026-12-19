@@ -34,7 +34,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
         // 已有房號，顯示主介面並啟動
         document.getElementById('room-setup-overlay').style.display = 'none';
-        document.getElementById('main-content').style.display = 'block';
+        document.getElementById('main-content').style.display = ''; // 交給 CSS（手機橫向為 grid）
 
         if (document.getElementById('roomCodeDisplay')) {
             document.getElementById('roomCodeDisplay').textContent = roomCode;
@@ -53,6 +53,7 @@ document.addEventListener("DOMContentLoaded", () => {
         // 啟動連線與渲染
         initRealtime();
         renderPlatforms();
+        initScreenWakeLock();
     }
 });
 

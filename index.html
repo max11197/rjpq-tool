@@ -3,7 +3,8 @@
 
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="theme-color" content="#0f172a">
     <title>RJPQ 工具</title>
     <!-- Supabase Realtime 用於多人同步 -->
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.1/dist/umd/supabase.js"></script>
@@ -98,23 +99,23 @@
 
         <div class="controls">
             <div class="player-control">
-                <button class="color-btn btn-0" id="btn0" onclick="setSelectedColor(0)">玩家 1 (101)</button>
-                <label class="xmode-label"><input type="checkbox" id="chkXMode0" onchange="toggleXMode(0)"> X標記模式</label>
+                <button class="color-btn btn-0" id="btn0" onclick="setSelectedColor(0)"><span class="p-name">玩家 1</span> <span class="p-code">(101)</span></button>
+                <label class="xmode-label"><input type="checkbox" id="chkXMode0" onchange="toggleXMode(0)"> X<span class="xmode-long">標記</span>模式</label>
                 <span class="player-progress" id="progress0">尚無資料</span>
             </div>
             <div class="player-control">
-                <button class="color-btn btn-1" id="btn1" onclick="setSelectedColor(1)">玩家 2 (102)</button>
-                <label class="xmode-label"><input type="checkbox" id="chkXMode1" onchange="toggleXMode(1)"> X標記模式</label>
+                <button class="color-btn btn-1" id="btn1" onclick="setSelectedColor(1)"><span class="p-name">玩家 2</span> <span class="p-code">(102)</span></button>
+                <label class="xmode-label"><input type="checkbox" id="chkXMode1" onchange="toggleXMode(1)"> X<span class="xmode-long">標記</span>模式</label>
                 <span class="player-progress" id="progress1">尚無資料</span>
             </div>
             <div class="player-control">
-                <button class="color-btn btn-2" id="btn2" onclick="setSelectedColor(2)">玩家 3 (103)</button>
-                <label class="xmode-label"><input type="checkbox" id="chkXMode2" onchange="toggleXMode(2)"> X標記模式</label>
+                <button class="color-btn btn-2" id="btn2" onclick="setSelectedColor(2)"><span class="p-name">玩家 3</span> <span class="p-code">(103)</span></button>
+                <label class="xmode-label"><input type="checkbox" id="chkXMode2" onchange="toggleXMode(2)"> X<span class="xmode-long">標記</span>模式</label>
                 <span class="player-progress" id="progress2">尚無資料</span>
             </div>
             <div class="player-control">
-                <button class="color-btn btn-3" id="btn3" onclick="setSelectedColor(3)">玩家 4 (104)</button>
-                <label class="xmode-label"><input type="checkbox" id="chkXMode3" onchange="toggleXMode(3)"> X標記模式</label>
+                <button class="color-btn btn-3" id="btn3" onclick="setSelectedColor(3)"><span class="p-name">玩家 4</span> <span class="p-code">(104)</span></button>
+                <label class="xmode-label"><input type="checkbox" id="chkXMode3" onchange="toggleXMode(3)"> X<span class="xmode-long">標記</span>模式</label>
                 <span class="player-progress" id="progress3">尚無資料</span>
             </div>
             <div class="control-actions">
@@ -133,26 +134,34 @@
         </div>
 
         <div class="instruction-section">
-            <h3 class="instruction-title">⌨️ 快速操作說明</h3>
+            <h3 class="instruction-title"><span class="kbd-only">⌨️ 快速操作說明</span><span class="touch-only">👆 操作說明</span></h3>
             <div class="instruction-grid">
-                <div class="instruction-item">
+                <div class="instruction-item touch-only">
+                    <span class="key">點選玩家按鈕</span>
+                    <p>選擇自己的位置，上方會顯示你的路線</p>
+                </div>
+                <div class="instruction-item touch-only">
+                    <span class="key">點平台</span>
+                    <p>標記為自己的正確平台，再點一次取消；勾選「X模式」後點擊改為打 X</p>
+                </div>
+                <div class="instruction-item kbd-only">
                     <span class="key">A</span> / <span class="key">S</span> / <span class="key">D</span> / <span
                         class="key">F</span>
                     <p>快速切換選取玩家 1 ~ 4</p>
                 </div>
-                <div class="instruction-item">
+                <div class="instruction-item kbd-only">
                     <span class="key">0-9</span> 後接 <span class="key">1-4</span>
                     <p>網頁聚焦時，快速點亮特定層數與平台 (0 為第 10 層)</p>
                 </div>
-                <div class="instruction-item">
+                <div class="instruction-item kbd-only">
                     <span class="key">X</span>
                     <p>切換當前選中玩家的 X標記模式</p>
                 </div>
-                <div class="instruction-item">
+                <div class="instruction-item kbd-only">
                     <span class="key">V</span>
                     <p>開關語音輸入</p>
                 </div>
-                <div class="instruction-item">
+                <div class="instruction-item kbd-only">
                     <span class="key">R</span>
                     <p>觸發重設確認並清空所有位置</p>
                 </div>
@@ -161,8 +170,8 @@
                     <p>由隊友標記或 X 標記推算出的平台，點擊即可確認；層數旁 ✓ 表示該層已全部已知，⚠ 表示標記互相矛盾</p>
                 </div>
                 <div class="instruction-item">
-                    <span class="key">滑鼠左鍵長按平台</span>
-                    <p>顯示 O/X 快速輸入面板 (不受 X 模式限制)</p>
+                    <span class="key"><span class="kbd-only">滑鼠左鍵</span>長按平台</span>
+                    <p>顯示 O/X 快速輸入面板 (不受 X 模式限制)，移到 O 或 X 上放開即可；<span class="touch-only">也可以先放開手指再點選</span></p>
                 </div>
             </div>
             <div class="instruction-voice">
@@ -174,7 +183,7 @@
                     需使用 Chrome 或 Edge、保持網路連線，並以 https 或 localhost 開啟。
                 </p>
             </div>
-            <div class="instruction-note">
+            <div class="instruction-note kbd-only">
                 * 點選「懸浮視窗」可開啟一個置頂小視窗供您放在遊戲畫面旁邊對照<br>
                 * 若輸入快捷鍵途中想立即取消，請按 <span class="key">C</span> 鍵
             </div>

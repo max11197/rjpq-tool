@@ -27,7 +27,16 @@ body {
     font-family: 'Outfit', sans-serif;
     min-height: 100vh;
     padding: 20px;
+    padding-left: max(20px, env(safe-area-inset-left));
+    padding-right: max(20px, env(safe-area-inset-right));
+    padding-bottom: max(20px, env(safe-area-inset-bottom));
     margin: 0;
+    box-sizing: border-box;
+    /* 取消雙擊縮放與點擊延遲（仍可雙指縮放） */
+    touch-action: manipulation;
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+    -webkit-tap-highlight-color: transparent;
 }
 
 .container-main {
@@ -86,8 +95,10 @@ body {
     transition: opacity 0.2s;
 }
 
-.room-info:hover .copy-icon {
-    opacity: 1;
+@media (hover: hover) {
+    .room-info:hover .copy-icon {
+        opacity: 1;
+    }
 }
 
 .path-display {
@@ -188,8 +199,10 @@ body {
     transition: opacity 0.3s;
 }
 
-.color-btn:hover::after {
-    opacity: 1;
+@media (hover: hover) {
+    .color-btn:hover::after {
+        opacity: 1;
+    }
 }
 
 .color-btn.active {
@@ -223,7 +236,14 @@ body {
     transition: all 0.2s;
 }
 
-.reset-btn:hover {
+@media (hover: hover) {
+    .reset-btn:hover {
+        background-color: #ef4444;
+        color: white;
+    }
+}
+
+.reset-btn:active {
     background-color: #ef4444;
     color: white;
 }
@@ -257,7 +277,7 @@ body {
 }
 
 .platform-cell {
-    height: 44px;
+    height: 46px;
     background-color: var(--color-4);
     border-radius: 8px;
     display: flex;
@@ -269,12 +289,23 @@ body {
     font-size: 0.85rem;
     color: rgba(255, 255, 255, 0.3);
     user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
     border: 1px solid rgba(255, 255, 255, 0.05);
+    box-sizing: border-box;
 }
 
-.platform-cell:hover {
-    filter: brightness(1.2);
-    transform: scale(1.02);
+@media (hover: hover) {
+    .platform-cell:hover {
+        filter: brightness(1.2);
+        transform: scale(1.02);
+    }
+}
+
+/* 觸控按下時的回饋（取代 hover） */
+.platform-cell:active {
+    filter: brightness(1.25);
+    transform: scale(0.97);
 }
 
 .platform-cell.active-0 {
@@ -412,6 +443,9 @@ body {
     display: flex;
     justify-content: center;
     align-items: center;
+    padding: 16px;
+    box-sizing: border-box;
+    overflow-y: auto;
 }
 
 .setup-card {
@@ -421,6 +455,8 @@ body {
     border-radius: 32px;
     max-width: 500px;
     width: 100%;
+    box-sizing: border-box;
+    margin: auto;
     text-align: center;
     box-shadow: 0 40px 100px -20px rgba(0, 0, 0, 0.7);
     animation: slideUp 0.6s cubic-bezier(0.2, 0.8, 0.2, 1);
@@ -512,8 +548,10 @@ body {
     border: none;
 }
 
-.setup-btn:hover {
-    transform: scale(1.02) translateY(-2px);
+@media (hover: hover) {
+    .setup-btn:hover {
+        transform: scale(1.02) translateY(-2px);
+    }
 }
 
 .setup-btn:active {
@@ -629,10 +667,18 @@ body {
     color: #f87171;
 }
 
-.ox-option:hover {
+.ox-option.hover {
     transform: scale(1.6);
     filter: brightness(1.4);
     text-shadow: 0 0 15px currentColor;
+}
+
+@media (hover: hover) {
+    .ox-option:hover {
+        transform: scale(1.6);
+        filter: brightness(1.4);
+        text-shadow: 0 0 15px currentColor;
+    }
 }
 
 /* --- 狀態列 / 快捷鍵氣泡 --- */
@@ -978,7 +1024,19 @@ body {
     transition: all 0.2s;
 }
 
-.capture-btn:hover {
+@media (hover: hover) {
+    .capture-btn:hover {
+        background-color: #38bdf8;
+        color: #0f172a;
+    }
+
+    .capture-btn.btn-danger:hover {
+        background-color: #ef4444;
+        color: white;
+    }
+}
+
+.capture-btn:active {
     background-color: #38bdf8;
     color: #0f172a;
 }
@@ -988,30 +1046,527 @@ body {
     color: #ef4444;
 }
 
-.capture-btn.btn-danger:hover {
-    background-color: #ef4444;
-    color: white;
+/* =========================================================
+   RWD
+   ========================================================= */
+
+/* 觸控 / 滑鼠專用內容 */
+.touch-only {
+    display: none;
 }
 
-@media (max-width: 600px) {
-    .header-section {
-        flex-direction: column;
-        gap: 1rem;
-        align-items: center;
-        text-align: center;
+@media (hover: none) and (pointer: coarse) {
+    .touch-only {
+        display: revert;
     }
 
-    .container-main {
-        padding: 1rem;
-        margin-bottom: 20px;
+    span.touch-only {
+        display: inline;
     }
 
+    .kbd-only {
+        display: none !important;
+    }
+
+    /* 手機、平板不支援懸浮視窗 */
+    .status-window-btn {
+        display: none;
+    }
+
+    /* 平板：格子加高好點，但不超出可視高度 */
+    .platform-cell {
+        height: clamp(42px, calc((100vh - 300px) / 10 - 8px), 54px);
+        height: clamp(42px, calc((100dvh - 300px) / 10 - 8px), 54px);
+    }
+}
+
+/* 狀態列：寬螢幕桌機固定在右下角，其餘放在頁面底部避免蓋住平台 */
+@media (max-width: 1023px), (hover: none) and (pointer: coarse) {
     #status-indicator {
         position: relative;
         bottom: auto;
         right: auto;
-        margin: 20px auto;
+        margin: 16px auto 0;
         width: fit-content;
+        max-width: 100%;
+        box-sizing: border-box;
         justify-content: center;
+        flex-wrap: wrap;
+    }
+}
+
+/* ---------- 平板直向 / 小筆電 ---------- */
+@media (max-width: 900px) {
+    .container-main {
+        padding: 1.5rem;
+    }
+
+    .controls {
+        gap: 12px;
+    }
+}
+
+/* ---------- 手機直向 ---------- */
+@media (max-width: 600px) {
+    body {
+        padding: 8px;
+        padding-left: max(8px, env(safe-area-inset-left));
+        padding-right: max(8px, env(safe-area-inset-right));
+        padding-bottom: max(8px, env(safe-area-inset-bottom));
+    }
+
+    .container-main {
+        padding: 12px;
+        border-radius: 16px;
+    }
+
+    /* 標頭：房號與路線同一列 */
+    .header-section {
+        gap: 10px;
+        margin-bottom: 10px;
+        padding-bottom: 10px;
+    }
+
+    .room-info {
+        flex: 1;
+        min-width: 0;
+    }
+
+    .room-label {
+        font-size: 0.65rem;
+        letter-spacing: 0.02em;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    .room-id-row {
+        gap: 4px;
+        min-width: 0;
+    }
+
+    .room-id {
+        font-size: 1.05rem;
+        display: block;
+        min-width: 0;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    .copy-icon {
+        flex-shrink: 0;
+        width: 14px;
+        height: 14px;
+    }
+
+    .path-display {
+        flex-shrink: 0;
+        padding: 0.4rem 0.6rem;
+        font-size: 1.1rem;
+        letter-spacing: 0.1em;
+        white-space: nowrap;
+    }
+
+    /* 玩家：4 欄並排 */
+    .controls {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 6px;
+        margin-bottom: 10px;
+    }
+
+    .player-control {
+        min-width: 0;
+        gap: 4px;
+    }
+
+    .color-btn {
+        width: 100%;
+        padding: 0.4rem 0.2rem;
+        border-radius: 10px;
+        font-size: 0.85rem;
+        line-height: 1.2;
+        border: 2px solid transparent;
+    }
+
+    .color-btn .p-name,
+    .color-btn .p-code {
+        display: block;
+    }
+
+    .color-btn .p-code {
+        font-size: 0.7rem;
+        font-weight: 400;
+        opacity: 0.9;
+    }
+
+    .color-btn.active {
+        transform: none;
+    }
+
+    .xmode-long {
+        display: none;
+    }
+
+    /* X 模式：小切換鈕，勾選時高亮 */
+    .xmode-label {
+        width: 100%;
+        box-sizing: border-box;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 3px;
+        padding: 4px 2px;
+        border: 1px solid #475569;
+        border-radius: 8px;
+        font-size: 0.75rem;
+    }
+
+    .xmode-label input {
+        margin: 0;
+        width: 14px;
+        height: 14px;
+    }
+
+    .xmode-label:has(input:checked) {
+        border-color: #f87171;
+        color: #fecaca;
+        background: rgba(248, 113, 113, 0.15);
+    }
+
+    .player-progress {
+        font-size: 0.68rem;
+        line-height: 1.2;
+        text-align: center;
+        min-height: 2.4em;
+    }
+
+    /* 重設 / 顏色：整列 */
+    .control-actions {
+        grid-column: 1 / -1;
+        flex-direction: row;
+        gap: 6px;
+    }
+
+    .control-actions .reset-btn {
+        flex: 1;
+        padding: 0.45rem 1rem;
+    }
+
+    .action-row .icon-btn {
+        flex: none;
+        width: 48px;
+        padding: 0.45rem;
+    }
+
+    .action-row .status-window-btn {
+        padding: 0.45rem 0.75rem;
+    }
+
+    /* 平台：依可視高度調整格高，多數手機一屏可看完 10 層 */
+    .grid-container {
+        gap: 6px;
+        margin-top: 0;
+    }
+
+    .row-group {
+        gap: 6px;
+    }
+
+    .row-label {
+        width: 20px;
+        font-size: 0.85rem;
+    }
+
+    .row-status {
+        width: 14px;
+        font-size: 0.85rem;
+    }
+
+    .platforms-wrapper {
+        gap: 6px;
+    }
+
+    .platform-cell {
+        height: clamp(40px, calc((100vh - 300px) / 10 - 6px), 52px);
+        height: clamp(40px, calc((100dvh - 300px) / 10 - 6px), 52px);
+        font-size: 0.9rem;
+    }
+
+    .instruction-section {
+        margin-top: 1.25rem;
+        padding: 1rem;
+    }
+
+    .instruction-grid {
+        grid-template-columns: 1fr;
+        gap: 0.9rem;
+    }
+
+    .instruction-item p {
+        margin: 0.4rem 0 0;
+    }
+
+    .instruction-title {
+        margin: 0 0 0.75rem;
+    }
+
+    /* 入口 / 設定視窗 */
+    .modal-overlay {
+        padding: 12px;
+    }
+
+    .setup-card {
+        padding: 1.75rem 1.25rem;
+        border-radius: 20px;
+    }
+
+    .setup-title {
+        font-size: 2rem;
+        margin-top: 0;
+    }
+
+    .setup-subtitle {
+        font-size: 0.95rem;
+        margin-bottom: 1.5rem;
+    }
+
+    .setup-btn {
+        padding: 0.85rem 1.5rem;
+        font-size: 1rem;
+    }
+
+    .modal-actions .setup-btn {
+        padding: 0.85rem 0.5rem;
+    }
+
+    /* iOS 輸入框字小於 16px 會自動放大畫面 */
+    .setup-input,
+    #roomInput {
+        font-size: 16px;
+    }
+
+    #toast,
+    #shortcut-bubble {
+        max-width: 90vw;
+        box-sizing: border-box;
+        text-align: center;
+    }
+
+    #status-indicator {
+        font-size: 0.8rem;
+        padding: 8px 16px;
+    }
+}
+
+/* 極窄螢幕（320px） */
+@media (max-width: 359px) {
+    .color-btn {
+        font-size: 0.78rem;
+    }
+
+    .xmode-label {
+        font-size: 0.68rem;
+    }
+
+    .player-progress {
+        font-size: 0.62rem;
+    }
+
+    .path-display {
+        font-size: 1rem;
+        letter-spacing: 0.05em;
+        padding: 0.35rem 0.5rem;
+    }
+}
+
+/* ---------- 手機橫向：左側控制、右側平台 ---------- */
+@media (orientation: landscape) and (max-height: 500px) {
+    body {
+        padding: 8px;
+        padding-left: max(8px, env(safe-area-inset-left));
+        padding-right: max(8px, env(safe-area-inset-right));
+        padding-bottom: max(8px, env(safe-area-inset-bottom));
+    }
+
+    .container-main {
+        max-width: none;
+        padding: 12px;
+        border-radius: 16px;
+        display: grid;
+        grid-template-columns: minmax(250px, 36%) minmax(0, 1fr);
+        grid-template-areas:
+            "header grid"
+            "voice  grid"
+            "controls grid"
+            "instr  instr";
+        grid-template-rows: auto auto 1fr auto;
+        column-gap: 14px;
+        align-items: start;
+    }
+
+    .header-section {
+        grid-area: header;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-bottom: 10px;
+        padding-bottom: 10px;
+    }
+
+    .room-info {
+        flex: 1;
+        min-width: 0;
+    }
+
+    .room-label {
+        font-size: 0.65rem;
+        letter-spacing: 0.02em;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    .room-id {
+        font-size: 1.05rem;
+        display: block;
+        min-width: 0;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    .path-display {
+        padding: 0.35rem 0.6rem;
+        font-size: 1.05rem;
+        letter-spacing: 0.1em;
+        white-space: nowrap;
+    }
+
+    .voice-controls {
+        grid-area: voice;
+        margin-bottom: 10px;
+    }
+
+    .controls {
+        grid-area: controls;
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 6px;
+        margin-bottom: 0;
+    }
+
+    .player-control {
+        min-width: 0;
+        gap: 3px;
+    }
+
+    .color-btn {
+        width: 100%;
+        padding: 0.4rem 0.3rem;
+        border-radius: 10px;
+        font-size: 0.85rem;
+        border: 2px solid transparent;
+    }
+
+    .color-btn.active {
+        transform: none;
+    }
+
+    .xmode-label {
+        font-size: 0.75rem;
+    }
+
+    .xmode-label:has(input:checked) {
+        color: #fecaca;
+    }
+
+    .player-progress {
+        font-size: 0.68rem;
+    }
+
+    .control-actions {
+        grid-column: 1 / -1;
+        flex-direction: row;
+        gap: 6px;
+    }
+
+    .control-actions .reset-btn {
+        flex: 1;
+        padding: 0.4rem 1rem;
+    }
+
+    .action-row .icon-btn {
+        flex: none;
+        width: 48px;
+        padding: 0.4rem;
+    }
+
+    .grid-container {
+        grid-area: grid;
+        gap: 4px;
+        margin-top: 0;
+    }
+
+    .row-group {
+        gap: 6px;
+    }
+
+    .row-label {
+        width: 20px;
+        font-size: 0.8rem;
+    }
+
+    .row-status {
+        width: 14px;
+    }
+
+    .platforms-wrapper {
+        gap: 6px;
+    }
+
+    .platform-cell {
+        height: clamp(28px, calc((100vh - 40px) / 10 - 4px), 44px);
+        height: clamp(28px, calc((100dvh - 40px) / 10 - 4px), 44px);
+        border-radius: 6px;
+    }
+
+    .instruction-section {
+        grid-area: instr;
+        margin-top: 1rem;
+        padding: 1rem;
+    }
+
+    .setup-card {
+        padding: 1.25rem 1.5rem;
+    }
+
+    .setup-title {
+        font-size: 1.6rem;
+        margin: 0 0 0.25rem;
+    }
+
+    .setup-subtitle {
+        margin-bottom: 1rem;
+        font-size: 0.9rem;
+    }
+
+    .input-group {
+        margin-bottom: 1rem;
+    }
+
+    .setup-actions {
+        flex-direction: row;
+        align-items: center;
+    }
+
+    .setup-actions .setup-btn {
+        flex: 1;
+        padding: 0.7rem 1rem;
+    }
+
+    .setup-input,
+    #roomInput {
+        font-size: 16px;
     }
 }

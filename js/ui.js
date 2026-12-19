@@ -71,12 +71,11 @@ function buildPlatformGrid(container, { compact = false, win = window } = {}) {
             }
 
             if (!compact) {
-                cell.onmousedown = (e) => handlePlatformMouseDown(e, index);
-                cell.onmouseup = handlePlatformMouseUp;
-                cell.onmouseleave = handlePlatformMouseLeave;
+                cell.onpointerdown = (e) => handlePlatformPointerDown(e, index);
+                cell.oncontextmenu = handlePlatformContextMenu;
             }
             cell.onclick = () => {
-                if (longPressActive) return; // 長按誘發的放開不視為點擊
+                if (isClickSuppressed()) return; // 長按誘發的放開不視為點擊
                 clickPlatform(index, { win });
             };
 
@@ -209,10 +208,10 @@ function showCustomConfirm(msg, win = window) {
         btnRow.style.cssText = "display: flex; gap: 15px; justify-content: center;";
         const btnYes = doc.createElement('button');
         btnYes.innerText = "確定";
-        btnYes.style.cssText = "padding: 8px 16px; border-radius: 4px; border: none; background: #38bdf8; color: #0f172a; cursor: pointer; font-weight: bold; font-size: 14px;";
+        btnYes.style.cssText = "min-width: 88px; padding: 10px 20px; border-radius: 4px; border: none; background: #38bdf8; color: #0f172a; cursor: pointer; font-weight: bold; font-size: 14px;";
         const btnNo = doc.createElement('button');
         btnNo.innerText = "取消";
-        btnNo.style.cssText = "padding: 8px 16px; border-radius: 4px; border: 1px solid #94a3b8; background: transparent; color: #cbd5e1; cursor: pointer; font-size: 14px;";
+        btnNo.style.cssText = "min-width: 88px; padding: 10px 20px; border-radius: 4px; border: 1px solid #94a3b8; background: transparent; color: #cbd5e1; cursor: pointer; font-size: 14px;";
 
         const finish = (answer) => {
             win.removeEventListener('keydown', handleKeyDown, true);
@@ -684,30 +683,129 @@ function applyColors() {
 }
 
 /* =========================================================
-   長按 O/X 面板
+   長按 O/X 面板（滑鼠與觸控共用 Pointer Events）
    ========================================================= */
 
-const LONG_PRESS_MS = 150;
+const LONG_PRESS_MS = 150;         // 滑鼠
+const LONG_PRESS_TOUCH_MS = 400;   // 觸控：太短會和捲動衝突
+const LONG_PRESS_MOVE_TOLERANCE = 10; // 觸發前移動超過此距離視為捲動，取消長按
 const OX_HIT_PADDING = 10;
+const OX_HIT_PADDING_TOUCH = 20;
 
-let longPressTimer = null;
-let longPressActive = false;
+// 進行中的長按：{ pointerId, isTouch, x, y, timer, active }
+let longPress = null;
+// 觸控長按後放開手指，面板保留讓使用者再點選
+let oxPanelSticky = false;
 let currentLongPressIndex = -1;
+// 長按結束、關閉面板後一小段時間內忽略點擊，避免同時觸發平台的 click
+let suppressClickUntil = 0;
 
-function handlePlatformMouseDown(e, index) {
-    if (isObserver) return;
-    if (e.button !== 0 || selectedColor === -1) return; // 僅限左鍵
+function isClickSuppressed() {
+    return Date.now() < suppressClickUntil;
+}
 
-    longPressActive = false;
+function suppressNextClick() {
+    suppressClickUntil = Date.now() + 400;
+}
+
+function handlePlatformPointerDown(e, index) {
+    if (isObserver || selectedColor === -1) return;
+    if (!e.isPrimary) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return; // 僅限左鍵
+
+    cancelLongPress();
+    const isTouch = e.pointerType !== 'mouse';
     currentLongPressIndex = index;
+    longPress = { pointerId: e.pointerId, isTouch, x: e.clientX, y: e.clientY, active: false };
+    longPress.timer = setTimeout(() => {
+        if (!longPress) return;
+        longPress.active = true;
+        showOXPanel(longPress.x, longPress.y);
+        if (isTouch && navigator.vibrate) navigator.vibrate(15);
+    }, isTouch ? LONG_PRESS_TOUCH_MS : LONG_PRESS_MS);
 
-    // 綁定全域 mouseup 確保滑鼠移出格子也能正確放開
-    window.addEventListener('mouseup', handleGlobalMouseUp);
+    window.addEventListener('pointermove', handleLongPressMove);
+    window.addEventListener('pointerup', handleLongPressUp);
+    window.addEventListener('pointercancel', handleLongPressCancel);
+}
 
-    longPressTimer = setTimeout(() => {
-        showOXPanel(e.clientX, e.clientY);
-        longPressActive = true;
-    }, LONG_PRESS_MS);
+function removeLongPressListeners() {
+    window.removeEventListener('pointermove', handleLongPressMove);
+    window.removeEventListener('pointerup', handleLongPressUp);
+    window.removeEventListener('pointercancel', handleLongPressCancel);
+}
+
+function cancelLongPress() {
+    if (longPress) clearTimeout(longPress.timer);
+    longPress = null;
+    removeLongPressListeners();
+}
+
+function oxOptionAt(x, y, isTouch) {
+    const padding = isTouch ? OX_HIT_PADDING_TOUCH : OX_HIT_PADDING;
+    if (isPointInside(document.getElementById('ox-o'), x, y, padding)) return 'O';
+    if (isPointInside(document.getElementById('ox-x'), x, y, padding)) return 'X';
+    return null;
+}
+
+function highlightOXOption(type) {
+    document.getElementById('ox-o').classList.toggle('hover', type === 'O');
+    document.getElementById('ox-x').classList.toggle('hover', type === 'X');
+}
+
+function handleLongPressMove(e) {
+    if (!longPress || e.pointerId !== longPress.pointerId) return;
+    if (!longPress.active) {
+        // 尚未觸發就移開：觸控視為捲動；滑鼠視為移出格子
+        if (Math.hypot(e.clientX - longPress.x, e.clientY - longPress.y) > LONG_PRESS_MOVE_TOLERANCE) {
+            cancelLongPress();
+        }
+        return;
+    }
+    highlightOXOption(oxOptionAt(e.clientX, e.clientY, longPress.isTouch));
+}
+
+function handleLongPressUp(e) {
+    if (!longPress || e.pointerId !== longPress.pointerId) return;
+    const { active, isTouch } = longPress;
+    cancelLongPress();
+    if (!active) return; // 一般點擊交給 click 處理
+
+    suppressNextClick();
+    const type = oxOptionAt(e.clientX, e.clientY, isTouch);
+    if (type) {
+        handleOXSelection(type);
+        hideOXPanel();
+    } else if (isTouch) {
+        // 手指在原地放開：保留面板，等待點選 O / X 或點其他地方關閉
+        highlightOXOption(null);
+        oxPanelSticky = true;
+        document.addEventListener('pointerdown', handleStickyPanelPointerDown, true);
+    } else {
+        hideOXPanel();
+    }
+}
+
+function handleLongPressCancel(e) {
+    if (!longPress || e.pointerId !== longPress.pointerId) return;
+    const wasActive = longPress.active;
+    cancelLongPress();
+    if (wasActive) hideOXPanel();
+}
+
+/** 面板保留時的點擊：點 O / X 執行，點其他地方只關閉面板 */
+function handleStickyPanelPointerDown(e) {
+    const type = oxOptionAt(e.clientX, e.clientY, e.pointerType !== 'mouse');
+    e.preventDefault();
+    e.stopPropagation();
+    suppressNextClick();
+    if (type) handleOXSelection(type);
+    hideOXPanel();
+}
+
+function handlePlatformContextMenu(e) {
+    // 觸控長按會觸發系統選單，進行長按時取消它
+    if (longPress || oxPanelSticky || e.pointerType === 'touch') e.preventDefault();
 }
 
 function isPointInside(el, x, y, padding) {
@@ -715,47 +813,66 @@ function isPointInside(el, x, y, padding) {
     return x >= r.left - padding && x <= r.right + padding && y >= r.top - padding && y <= r.bottom + padding;
 }
 
-function handleGlobalMouseUp(e) {
-    if (longPressTimer) clearTimeout(longPressTimer);
-    window.removeEventListener('mouseup', handleGlobalMouseUp);
-    if (!longPressActive) return;
-
-    const oBtn = document.getElementById('ox-o');
-    const xBtn = document.getElementById('ox-x');
-    if (isPointInside(oBtn, e.clientX, e.clientY, OX_HIT_PADDING)) {
-        handleOXSelection('O');
-    } else if (isPointInside(xBtn, e.clientX, e.clientY, OX_HIT_PADDING)) {
-        handleOXSelection('X');
-    }
-
-    hideOXPanel();
-    // 讓接在 mouseup 之後的 click 事件仍能看到 longPressActive 而被忽略
-    setTimeout(() => { longPressActive = false; }, 0);
-}
-
-function handlePlatformMouseUp() {
-    if (longPressTimer) clearTimeout(longPressTimer);
-}
-
-function handlePlatformMouseLeave() {
-    // 尚未觸發長按就移出格子則取消；長按成功後面板保留到放開滑鼠
-    if (longPressTimer && !longPressActive) clearTimeout(longPressTimer);
-}
-
 function showOXPanel(x, y) {
     const panel = document.getElementById('ox-panel');
     panel.style.display = 'block';
-    // 稍微向上位移，避免被手指或滑鼠擋住
-    panel.style.left = `${x - 75}px`;
-    panel.style.top = `${y - 120}px`;
+    highlightOXOption(null);
+    // 置於按壓點上方，避免被手指或滑鼠擋住；超出畫面時往內收
+    const { width, height } = panel.getBoundingClientRect();
+    const margin = 8;
+    const vw = document.documentElement.clientWidth;
+    let left = Math.min(Math.max(x - width / 2, margin), vw - width - margin);
+    let top = y - height - 40;
+    if (top < margin) top = y + 40;
+    panel.style.left = `${left}px`;
+    panel.style.top = `${top}px`;
 }
 
 function hideOXPanel() {
     document.getElementById('ox-panel').style.display = 'none';
+    highlightOXOption(null);
+    if (oxPanelSticky) {
+        oxPanelSticky = false;
+        document.removeEventListener('pointerdown', handleStickyPanelPointerDown, true);
+    }
 }
 
 function handleOXSelection(type) {
     if (currentLongPressIndex === -1 || selectedColor === -1) return;
     clickPlatform(currentLongPressIndex, { isX: type === 'X' });
     currentLongPressIndex = -1;
+}
+
+// 長按觸發後手指移動時阻止捲動，否則瀏覽器會中斷 pointer 事件（需非 passive 監聽）
+document.getElementById('platforms')?.addEventListener('touchmove', (e) => {
+    if (longPress && longPress.active) e.preventDefault();
+}, { passive: false });
+
+/* =========================================================
+   螢幕常亮（手機上避免自動鎖定）
+   ========================================================= */
+
+let screenWakeLock = null;
+
+async function requestScreenWakeLock() {
+    if (!('wakeLock' in navigator) || document.visibilityState !== 'visible') return;
+    if (screenWakeLock && !screenWakeLock.released) return;
+    try {
+        screenWakeLock = await navigator.wakeLock.request('screen');
+    } catch (err) {
+        // 省電模式、非安全環境或尚未互動時可能被拒絕，之後互動時再試
+        console.warn('無法保持螢幕常亮:', err.message);
+    }
+}
+
+/** 觸控裝置進房後保持螢幕常亮；切回分頁或點擊時重新取得 */
+function initScreenWakeLock() {
+    if (!('wakeLock' in navigator)) return;
+    if (!window.matchMedia('(hover: none) and (pointer: coarse)').matches) return;
+    requestScreenWakeLock();
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') requestScreenWakeLock();
+    });
+    // 部分瀏覽器（Safari）需要使用者互動後才允許
+    document.addEventListener('pointerup', requestScreenWakeLock, { passive: true });
 }

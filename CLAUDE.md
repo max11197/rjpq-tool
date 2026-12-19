@@ -69,6 +69,18 @@
 - `renderPlatforms()` 會順便呼叫 `refreshStatusWindow()`；選取玩家/X 模式變更呼叫 `syncPopupControls()`，顏色變更呼叫 `syncPopupColors()`。
 - 確認框 `showCustomConfirm(msg, win)` 會顯示在觸發操作的視窗內。
 
+## RWD 與觸控
+
+- 手機是正式使用情境（遊戲在電腦上，手機放旁邊點選），版面斷點都在 `css/style.css` 結尾的 RWD 區塊：
+  - `(hover: none) and (pointer: coarse)`（觸控裝置）：顯示 `.touch-only`、隱藏 `.kbd-only`（鍵盤快捷鍵說明）與懸浮視窗按鈕（手機、平板不支援）。
+  - `max-width: 600px`（手機直向）：房號與路線同一列、玩家 4 欄並排、X 模式改為小切換鈕；平台格高依 `100dvh` 計算，多數手機一屏可看完 10 層。
+  - `orientation: landscape and max-height: 500px`（手機橫向）：`.container-main` 改為 grid，左側控制、右側平台。因此 `main.js` 顯示主畫面時要清空 inline `display`，不能設成 `block`。
+  - 狀態列只在寬螢幕桌機固定於右下角，其餘放在頁面底部，避免蓋住平台。
+- hover 效果一律包在 `@media (hover: hover)`，否則觸控後會卡在 hover 狀態；`body` 設 `touch-action: manipulation` 取消雙擊縮放。
+- 長按 O/X 面板用 Pointer Events，滑鼠與觸控共用：滑鼠 150ms、觸控 400ms；觸發前移動超過 10px 視為捲動並取消。觸控在原地放開時面板保留（`oxPanelSticky`），再點 O / X 執行，點其他地方只關閉。長按結束後 400ms 內忽略平台的 click（`isClickSuppressed`）。`#platforms` 掛了非 passive 的 `touchmove`，長按觸發後阻止捲動。
+- 螢幕常亮：觸控裝置進房後以 Screen Wake Lock API 保持螢幕不鎖定（`initScreenWakeLock`），切回分頁或點擊時重新取得；需 https 或 localhost。
+- 測試：以 CDP `Emulation.setDeviceMetricsOverride`（`mobile: true`）＋ `setTouchEmulationEnabled` 模擬裝置，`Input.dispatchTouchEvent` 模擬點擊、長按、滑動。同一個分頁先模擬觸控再切回桌機時 media query 可能殘留，桌機要另開瀏覽器測。
+
 ## 語音輸入（`voice.js`）
 
 - **依序模式（使用者決定）**：語音只接受 1~4 四種答案，說了就填入 `selectedColor` 的下一個未知層；撤銷、修改、打 X 一律用滑鼠或手機操作，語音不做。一次說多個號碼會依序往上填。
