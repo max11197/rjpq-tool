@@ -9,7 +9,6 @@ let { roomData, xMarkData } = RJPQ.createBoard();
 let isXMarkMode = [false, false, false, false]; // 各玩家是否處於X標記模式 (僅本機)
 
 let selectedColor = -1;
-let isHost = false;
 
 // --- 初始化 ---
 document.addEventListener("DOMContentLoaded", () => {
@@ -51,8 +50,8 @@ document.addEventListener("DOMContentLoaded", () => {
             document.querySelectorAll('.instruction-section').forEach(el => el.style.display = 'none');
         }
 
-        // 啟動 P2P 與渲染
-        initP2P();
+        // 啟動連線與渲染
+        initRealtime();
         renderPlatforms();
     }
 });

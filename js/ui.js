@@ -280,18 +280,15 @@ function updateStatus(state, text) {
     if (txt) txt.innerText = text;
 }
 
-function updatePeerCount() {
+/** info 為 RJPQ.analyzePresence 的結果 */
+function updatePeerCount(info) {
     const count = document.getElementById('peer-count');
     if (!count) return;
-    if (isHost && connections.length > 0) {
-        const obsCount = connections.filter(c => c.metadata && c.metadata.isObserver).length;
-        const pCount = connections.length - obsCount + 1;
-        count.innerText = `● ${pCount} 位玩家在線` + (obsCount > 0 ? ` (+${obsCount}觀看)` : "");
-    } else if (!isHost && hostConn) {
-        count.innerText = isObserver ? `● 觀察中` : `● 連線中`;
-    } else {
+    if (!info || !info.self) {
         count.innerText = "";
+        return;
     }
+    count.innerText = `● ${info.players} 位玩家在線` + (info.observers > 0 ? ` (+${info.observers}觀看)` : "");
 }
 
 /* =========================================================

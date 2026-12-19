@@ -75,20 +75,26 @@
         return Array.isArray(arr) && arr.length === CELLS && arr.every(v => isIntInRange(v, 0, X_MASK_MAX));
     }
 
-    /** 驗證 P2P 收到的訊息格式，不合法回傳 false */
+    function isMemberId(v) {
+        return typeof v === 'string' && v.length > 0 && v.length <= 64;
+    }
+
+    /** 驗證收到的同步訊息格式，不合法回傳 false */
     function isValidMessage(payload) {
         if (!payload || typeof payload !== 'object') return false;
         switch (payload.type) {
             case 'INIT':
-            case 'FULL_SYNC':
                 return isValidRoomData(payload.data) &&
-                    (payload.xData === undefined || isValidXMarkData(payload.xData));
+                    (payload.xData === undefined || isValidXMarkData(payload.xData)) &&
+                    (payload.to === undefined || isMemberId(payload.to));
+            case 'SYNC_REQUEST':
+                return isMemberId(payload.from) &&
+                    (payload.all === undefined || typeof payload.all === 'boolean');
             case 'UPDATE':
                 return isValidIndex(payload.index) &&
                     isIntInRange(payload.value, 0, EMPTY) &&
                     (payload.xValue === undefined || isIntInRange(payload.xValue, 0, X_MASK_MAX));
             case 'RESET':
-            case 'WRONG_PWD':
                 return true;
             default:
                 return false;
@@ -554,6 +560,35 @@
         return { results, changed: [...changed] };
     }
 
+    // --- 房間成員（Presence） ---
+
+    /**
+     * 分析房間成員列表。members: [{ id, v, t, obs }]
+     *   id = 成員代號、v = 密碼驗證碼、t = 進房時間 (ms)、obs = 是否觀察者
+     * 回傳：
+     *   self          : 列表中是否已有自己（沒有時其他欄位不可信）
+     *   wrongPassword : 最早進房者的驗證碼與自己不同 → 自己密碼錯誤
+     *   responderId   : 同密碼成員中最早進房者，負責回應新成員的同步請求
+     *   players / observers : 同密碼的玩家數、觀察者數（含自己）
+     */
+    function analyzePresence(members, myId, myVerifier) {
+        const list = (Array.isArray(members) ? members : [])
+            .filter(m => m && isMemberId(m.id))
+            .map(m => ({ id: m.id, v: m.v, obs: !!m.obs, t: Number.isFinite(m.t) ? m.t : Infinity }))
+            .sort((a, b) => (a.t - b.t) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+        const same = list.filter(m => m.v === myVerifier);
+        if (!list.some(m => m.id === myId)) {
+            return { self: false, wrongPassword: false, responderId: null, players: 0, observers: 0 };
+        }
+        return {
+            self: true,
+            wrongPassword: list[0].v !== myVerifier,
+            responderId: same[0].id,
+            players: same.filter(m => !m.obs).length,
+            observers: same.filter(m => m.obs).length
+        };
+    }
+
     // --- 房號 ---
 
     /** 只保留英數字與 - */
@@ -572,6 +607,7 @@
         analyzeRow, analyzeBoard, getPlayerRoute, routeProgress, findOverwrites,
         shortcutLayer, shortcutIndex,
         parseVoiceAnswers, stripWakeWord, voiceCandidates, chooseVoiceAnswer, findAnswerLayer, applyVoiceAnswers,
+        analyzePresence,
         filterRoomCode
     };
 });

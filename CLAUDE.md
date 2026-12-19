@@ -13,9 +13,9 @@
 ## 執行方式
 
 - 直接以瀏覽器開啟 `index.html`（或任一靜態伺服器），網址參數：`?code=<房號>&pwd=<密碼>[&obs=1]`。
-- 外部依賴走 CDN：PeerJS 1.5.4（使用 PeerJS 公開信令伺服器）。
+- 外部依賴走 CDN：supabase-js 2.120.1（只用 Realtime；Supabase 專案 `rjpq-tool`，URL 與 publishable key 寫在 `js/realtime.js` 開頭）。
 - 單元測試：`npm test`（Node 內建 `node:test`，無任何相依套件，需 Node 20+）。測試檔在 `tests/`，只測 `js/core.js` 的純邏輯。
-- 無 lint、無打包。UI / P2P 變更請開兩個以上分頁進同一房號手動測試同步。
+- 無 lint、無打包。UI / 連線變更請開兩個以上分頁進同一房號手動測試同步。
 - 語音輸入需要安全環境（https 或 localhost），`file://` 在部分瀏覽器不能使用麥克風。本機測試用 `python -m http.server` 再開 `http://localhost:8000`。
 
 ## 檔案結構
@@ -23,7 +23,7 @@
 載入順序固定（皆為 `defer` 的全域腳本，彼此透過全域變數/函式溝通）：
 
 1. `js/core.js` — **純邏輯**（座標換算、盤面操作、訊息驗證、路線格式、快捷鍵換算、語音指令解析），以全域 `RJPQ` 匯出，Node 可 `require`。不得碰 DOM 或網路。
-2. `js/p2p.js` — PeerJS 連線、`handleData` 訊息處理、`broadcast`、`sendToRoom`
+2. `js/realtime.js` — Supabase Realtime 連線、`handleData` 訊息處理、`sendToRoom`
 3. `js/ui.js` — 平台繪製、`clickPlatform`、快捷鍵、懸浮視窗、顏色設定、長按 O/X 面板
 4. `js/voice.js` — 語音輸入：Web Speech API 辨識、輸入延遲、音量門檻、喚醒詞、語音列 UI
 5. `js/main.js` — 全域狀態宣告（`roomData`、`xMarkData`、`selectedColor`…）、房間建立/加入、`requestReset`
@@ -39,7 +39,7 @@
 - 索引：`index = row * 4 + col`，**`row 0` 是第 10 層、`row 9` 是第 1 層**；`col 0~3` 對應平台 1~4。
   - 第 N 層（1~10）→ `row = 10 - N`；路線字串第 `layer` 位（0 起算）→ `row = 9 - layer`。
 - 規則（皆在 `core.js`）：同一層同一玩家只能有一個正解（`enforceOnePerRow`）；設定正解會清除該格 X；在正解格打 X 會清除正解（需確認，見 `overwriteWarning`）。
-- `roomData` / `xMarkData` 會在收到 `INIT`/`FULL_SYNC` 時被整個替換，不要長期持有舊陣列參照；呼叫 core 函式時每次現組 `{ roomData, xMarkData }`。
+- `roomData` / `xMarkData` 會在收到 `INIT` 時被整個替換，不要長期持有舊陣列參照；呼叫 core 函式時每次現組 `{ roomData, xMarkData }`。
 - `selectedColor` = 本機目前代表的玩家（-1 為未選），`isXMarkMode[4]` 為各玩家 X 模式開關（僅本機，不同步）。
 
 ## 推算（`analyzeBoard`）
@@ -49,13 +49,18 @@
 - 推算結果**不寫入 `roomData`、不同步**，各端由同一份盤面自行計算；`renderPlatforms()` 會更新全域 `boardAnalysis`，繪製、路線、進度都讀它。
 - UI：推算格為虛線框淡色、點擊即轉為正解（他人點擊會先確認）；層號旁 ✓ / ⚠；玩家按鈕下顯示進度（已知層數、下一個未知層）；遠端更新覆蓋自己的正解時 `showToast` 提示（`findOverwrites`）。
 
-## P2P 同步
+## 即時同步（Supabase Realtime）
 
-- 星狀拓撲：第一個進房者以 Peer ID `rjpq-room-v1-<房號>` 成為 Host；其他人 2 秒內連不上 Host 就嘗試自己接管。
-- 本機變更：先改本機盤面並 `renderPlatforms()`，再 `sendToRoom(payload)`；Host 收到後套用並 `broadcast` 給其他人（排除來源）。
-- 訊息類型：`INIT`（Host→新成員，全量）、`UPDATE`（單格 `index/value/xValue`）、`FULL_SYNC`（全量；目前沒有送出端，保留接收處理以相容舊版用戶）、`RESET`、`WRONG_PWD`。
+- 兩個頻道：
+  - 房間頻道 `rjpq-v1-room-<SHA-256(房號+密碼) 前 32 碼>`：Broadcast（`self: false`）傳盤面訊息。
+  - 大廳頻道 `rjpq-v1-lobby-<房號>`：Presence，每人 track `{ v: 密碼驗證碼, t: 進房時間, obs }`，用於人數顯示與密碼檢查（`RJPQ.analyzePresence`）。
+- 沒有 Host。新成員進房（含斷線重連）廣播 `SYNC_REQUEST`，由同密碼成員中最早進房者回傳 `INIT { to }`；2 秒內沒收到就改帶 `all: true` 請所有人回應，只採用第一份。
+- 本機變更：先改本機盤面並 `renderPlatforms()`，再 `sendToRoom(payload)` 廣播給其他人；收到的人各自套用，不轉送。
+- 訊息類型：`SYNC_REQUEST`（`from`, `all?`）、`INIT`（全量，`to` 指定收件人）、`UPDATE`（單格 `index/value/xValue`）、`RESET`。
 - 收到的訊息一律先經 `RJPQ.isValidMessage` 驗證，新增訊息類型時要同步更新它與測試。
-- 密碼放在連線 `metadata.password`，由 Host 比對。Client 斷線會直接 `location.reload()`。
+- 密碼不經過網路比對：密碼不同就進到不同的房間頻道。最早進房者的驗證碼與自己不同即判定密碼錯誤；Presence 列表會陸續補齊，所以進房後 3 秒內持續檢查。
+- 斷線由 supabase-js 自動重連，重連成功後重新 `SYNC_REQUEST`。
+- 盤面不寫入資料庫，全員離開即消失。Supabase 後台已關閉註冊與 Data API，publishable key 只能連 Realtime。
 
 ## 懸浮視窗
 

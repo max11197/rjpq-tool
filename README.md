@@ -4,7 +4,7 @@
 
 ## 🌟 主要功能
 
-- **即時多人同步**：基於 PeerJS (P2P) 技術，無需中轉伺服器，房主建立房間後分享房間代碼即可與隊友協作進行。
+- **即時多人同步**：透過 Supabase Realtime（WebSocket）同步，建立房間後分享房間代碼即可與隊友協作；沒有房主，任何人離開都不影響其他人。
 - **語音輸入**：選好玩家後開啟語音，每爬上一層就說出剛才的平台號碼「一」～「四」，會直接填入你的下一個未知層（由第 1 層往上；已推算出的層說相同號碼即確認，沒說會自動跳過）。撤銷、修改或打 X 請用滑鼠或手機操作。
   - 開啟語音時會**直接覆蓋**，不會跳出確認框。
   - 只辨識本機麥克風、只寫入自己選的玩家；**建議戴耳機**，並可調整音量門檻或設定喚醒詞，避免收到隊友的聲音。
@@ -32,13 +32,13 @@
 ## 🛠️ 技術棧
 
 - **Frontend**: HTML5, CSS3, JavaScript (Vanilla JS)
-- **P2P Communication**: [PeerJS](https://peerjs.com/)
+- **Realtime**: [Supabase Realtime](https://supabase.com/docs/guides/realtime)（Broadcast + Presence）
 - **Speech**: Web Speech API（SpeechRecognition）
 - **Visuals**: CSS 玻璃擬態 (Glassmorphism) 設計風格
 
 ## ⚠️ 注意事項
 
-- 本工具完全在瀏覽器端運作，不儲存任何個人資料。
+- 本工具在瀏覽器端運作，盤面只透過 Supabase Realtime 即時轉送、不寫入資料庫，也不儲存任何個人資料；所有人離開房間後盤面即消失。
 - 語音輸入使用瀏覽器內建的語音辨識，Chrome / Edge 會將聲音送到其語音服務處理；需以 https 或 localhost 開啟（`file://` 可能無法使用麥克風）。
 
 ---

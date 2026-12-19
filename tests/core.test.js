@@ -56,20 +56,19 @@ describe('盤面建立與重設', () => {
 describe('訊息驗證 isValidMessage', () => {
     const board = () => RJPQ.createBoard();
 
-    test('合法的 INIT / FULL_SYNC', () => {
+    test('合法的 INIT', () => {
         const { roomData, xMarkData } = board();
         assert.ok(RJPQ.isValidMessage({ type: 'INIT', data: roomData, xData: xMarkData }));
-        assert.ok(RJPQ.isValidMessage({ type: 'FULL_SYNC', data: roomData, xData: xMarkData }));
         assert.ok(RJPQ.isValidMessage({ type: 'INIT', data: roomData }), 'xData 可省略');
     });
 
-    test('INIT / FULL_SYNC 盤面長度或數值錯誤時拒絕', () => {
+    test('INIT 盤面長度或數值錯誤時拒絕', () => {
         const { roomData, xMarkData } = board();
         assert.ok(!RJPQ.isValidMessage({ type: 'INIT', data: roomData.slice(1) }));
-        assert.ok(!RJPQ.isValidMessage({ type: 'FULL_SYNC', data: [...roomData.slice(1), 5] }));
-        assert.ok(!RJPQ.isValidMessage({ type: 'FULL_SYNC', data: [...roomData.slice(1), '1'] }));
-        assert.ok(!RJPQ.isValidMessage({ type: 'FULL_SYNC', data: roomData, xData: [...xMarkData.slice(1), 16] }));
-        assert.ok(!RJPQ.isValidMessage({ type: 'FULL_SYNC', data: roomData, xData: [] }));
+        assert.ok(!RJPQ.isValidMessage({ type: 'INIT', data: [...roomData.slice(1), 5] }));
+        assert.ok(!RJPQ.isValidMessage({ type: 'INIT', data: [...roomData.slice(1), '1'] }));
+        assert.ok(!RJPQ.isValidMessage({ type: 'INIT', data: roomData, xData: [...xMarkData.slice(1), 16] }));
+        assert.ok(!RJPQ.isValidMessage({ type: 'INIT', data: roomData, xData: [] }));
     });
 
     test('UPDATE 檢查 index / value / xValue', () => {
@@ -82,9 +81,25 @@ describe('訊息驗證 isValidMessage', () => {
         assert.ok(!RJPQ.isValidMessage({ type: 'UPDATE', index: '3', value: 1 }));
     });
 
-    test('RESET / WRONG_PWD 合法，未知類型與非物件拒絕', () => {
+    test('INIT 的 to 必須是字串', () => {
+        const { roomData } = board();
+        assert.ok(RJPQ.isValidMessage({ type: 'INIT', data: roomData, to: 'abc' }));
+        assert.ok(!RJPQ.isValidMessage({ type: 'INIT', data: roomData, to: 3 }));
+        assert.ok(!RJPQ.isValidMessage({ type: 'INIT', data: roomData, to: '' }));
+    });
+
+    test('SYNC_REQUEST 檢查 from / all', () => {
+        assert.ok(RJPQ.isValidMessage({ type: 'SYNC_REQUEST', from: 'abc' }));
+        assert.ok(RJPQ.isValidMessage({ type: 'SYNC_REQUEST', from: 'abc', all: true }));
+        assert.ok(!RJPQ.isValidMessage({ type: 'SYNC_REQUEST' }));
+        assert.ok(!RJPQ.isValidMessage({ type: 'SYNC_REQUEST', from: 'x'.repeat(65) }));
+        assert.ok(!RJPQ.isValidMessage({ type: 'SYNC_REQUEST', from: 'abc', all: 'yes' }));
+    });
+
+    test('RESET 合法，已移除的舊類型、未知類型與非物件拒絕', () => {
         assert.ok(RJPQ.isValidMessage({ type: 'RESET' }));
-        assert.ok(RJPQ.isValidMessage({ type: 'WRONG_PWD' }));
+        assert.ok(!RJPQ.isValidMessage({ type: 'WRONG_PWD' }));
+        assert.ok(!RJPQ.isValidMessage({ type: 'FULL_SYNC', data: RJPQ.createBoard().roomData }));
         assert.ok(!RJPQ.isValidMessage({ type: 'FULL' }));
         assert.ok(!RJPQ.isValidMessage({ type: 'HACK' }));
         assert.ok(!RJPQ.isValidMessage(null));
@@ -573,5 +588,42 @@ describe('喚醒詞 stripWakeWord', () => {
         assert.equal(RJPQ.stripWakeWord('一一 標記', '標記'), null);
         assert.equal(RJPQ.stripWakeWord('標', '標記'), null);
         assert.equal(RJPQ.stripWakeWord('一一', ''), null, '空的喚醒詞視為不符');
+    });
+});
+
+describe('房間成員 analyzePresence', () => {
+    const m = (id, v, t, obs = false) => ({ id, v, t, obs });
+
+    test('列表還沒有自己時 self 為 false', () => {
+        const r = RJPQ.analyzePresence([m('a', 'k', 1)], 'me', 'k');
+        assert.equal(r.self, false);
+        assert.equal(r.wrongPassword, false);
+    });
+
+    test('最早進房者負責回應，並分開計算玩家與觀察者', () => {
+        const r = RJPQ.analyzePresence([m('me', 'k', 30), m('b', 'k', 10), m('c', 'k', 20, true)], 'me', 'k');
+        assert.deepEqual(r, { self: true, wrongPassword: false, responderId: 'b', players: 2, observers: 1 });
+    });
+
+    test('進房時間相同時以 id 決定', () => {
+        assert.equal(RJPQ.analyzePresence([m('z', 'k', 5), m('me', 'k', 5)], 'me', 'k').responderId, 'me');
+    });
+
+    test('最早進房者驗證碼不同 → 自己密碼錯誤', () => {
+        const r = RJPQ.analyzePresence([m('a', 'other', 1), m('me', 'k', 2)], 'me', 'k');
+        assert.equal(r.wrongPassword, true);
+        assert.equal(r.players, 1, '只計算同密碼成員');
+    });
+
+    test('之後才進來的錯誤密碼者不影響自己', () => {
+        const r = RJPQ.analyzePresence([m('me', 'k', 1), m('a', 'other', 2)], 'me', 'k');
+        assert.equal(r.wrongPassword, false);
+        assert.equal(r.responderId, 'me');
+    });
+
+    test('t 不合法時排在最後，非法成員忽略', () => {
+        const r = RJPQ.analyzePresence([m('a', 'k', 'x'), m('me', 'k', 9), null, { v: 'k', t: 0 }], 'me', 'k');
+        assert.equal(r.responderId, 'me');
+        assert.equal(r.players, 2);
     });
 });
