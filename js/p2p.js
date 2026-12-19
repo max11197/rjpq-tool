@@ -115,6 +115,7 @@ function setupAsClient(conn) {
 function handleData(payload, fromConn = null) {
     if (!RJPQ.isValidMessage(payload)) return;
     const state = { roomData, xMarkData };
+    const before = [...roomData];
 
     switch (payload.type) {
         case 'INIT':
@@ -122,6 +123,7 @@ function handleData(payload, fromConn = null) {
             roomData = [...payload.data];
             if (payload.xData) xMarkData = [...payload.xData];
             renderPlatforms();
+            if (payload.type === 'FULL_SYNC') notifyOverwrites(before);
             if (payload.type === 'FULL_SYNC' && isHost) {
                 broadcast({ type: 'FULL_SYNC', data: roomData, xData: xMarkData }, fromConn);
             }
@@ -129,6 +131,7 @@ function handleData(payload, fromConn = null) {
         case 'UPDATE':
             RJPQ.applyRemoteUpdate(state, payload.index, payload.value, payload.xValue);
             renderPlatforms();
+            notifyOverwrites(before);
             if (isHost) {
                 broadcast({ type: 'UPDATE', index: payload.index, value: payload.value, xValue: payload.xValue }, fromConn);
             }

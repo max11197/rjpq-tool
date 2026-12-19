@@ -117,6 +117,25 @@ body {
     gap: 5px;
 }
 
+.player-progress {
+    font-size: 0.75rem;
+    color: #64748b;
+}
+
+.player-progress.done {
+    color: #4ade80;
+}
+
+.player-progress.stuck {
+    color: #f87171;
+}
+
+.path-step.inferred {
+    color: #94a3b8;
+    text-decoration: underline dotted;
+    text-underline-offset: 4px;
+}
+
 .xmode-label {
     font-size: 0.8rem;
     color: #94a3b8;
@@ -280,6 +299,51 @@ body {
     background-color: var(--color-3);
     color: white;
     box-shadow: 0 0 12px var(--color-3);
+}
+
+/* 推算出的平台：虛線框 + 淡色 */
+.platform-cell.inferred {
+    color: white;
+    border-style: dashed;
+    border-width: 2px;
+}
+
+.platform-cell.inferred-0 {
+    border-color: var(--color-0);
+    background-color: color-mix(in srgb, var(--color-0) 30%, var(--color-4));
+}
+
+.platform-cell.inferred-1 {
+    border-color: var(--color-1);
+    background-color: color-mix(in srgb, var(--color-1) 30%, var(--color-4));
+}
+
+.platform-cell.inferred-2 {
+    border-color: var(--color-2);
+    background-color: color-mix(in srgb, var(--color-2) 30%, var(--color-4));
+}
+
+.platform-cell.inferred-3 {
+    border-color: var(--color-3);
+    background-color: color-mix(in srgb, var(--color-3) 30%, var(--color-4));
+}
+
+/* 層狀態 */
+.row-label.row-complete,
+.row-status.row-complete {
+    color: #4ade80;
+}
+
+.row-label.row-conflict,
+.row-status.row-conflict {
+    color: #f87171;
+}
+
+.row-status {
+    width: 20px;
+    text-align: center;
+    font-weight: bold;
+    cursor: default;
 }
 
 /* 多位玩家同時打 X：背景由 JS 設定為分色漸層 */
@@ -594,6 +658,22 @@ body {
     box-shadow: 0 4px 15px rgba(56, 189, 248, 0.5);
     pointer-events: none;
     transition: opacity 0.2s;
+}
+
+#toast {
+    display: none;
+    position: fixed;
+    top: 80px;
+    left: 50%;
+    transform: translateX(-50%);
+    background: rgba(248, 113, 113, 0.95);
+    color: white;
+    padding: 10px 20px;
+    border-radius: 12px;
+    font-weight: bold;
+    z-index: 1001;
+    box-shadow: 0 4px 15px rgba(248, 113, 113, 0.4);
+    pointer-events: none;
 }
 
 /* --- 顏色設定 Modal --- */

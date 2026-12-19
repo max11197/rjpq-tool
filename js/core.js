@@ -234,6 +234,138 @@
         return s.slice(0, 5) + ' ' + s.slice(5);
     }
 
+    // --- 推算（每層 4 位玩家的正解恰為 1~4 平台的一個排列） ---
+
+    /** 0..n-1 的所有排列 */
+    function permutations(n) {
+        if (n === 0) return [[]];
+        const result = [];
+        for (const rest of permutations(n - 1)) {
+            for (let pos = 0; pos <= rest.length; pos++) {
+                result.push([...rest.slice(0, pos), n - 1, ...rest.slice(pos)]);
+            }
+        }
+        return result;
+    }
+
+    // ALL_ASSIGNMENTS[k][player] = 該玩家所在的平台欄位 (0~3)
+    const ALL_ASSIGNMENTS = permutations(PLATFORMS);
+
+    /**
+     * 分析單層：列舉所有與現有正解/X 標記相容的分配方式。
+     * @returns {{
+     *   cols: (number|null)[],   // 各玩家的平台欄位（已確認或可推得），未知為 null
+     *   inferred: boolean[],     // 各玩家的欄位是否為推算而來
+     *   complete: boolean,       // 4 位玩家皆已知
+     *   conflict: boolean,       // 沒有任何相容分配
+     *   reason: string|null      // 矛盾原因
+     * }}
+     */
+    function analyzeRow(state, row) {
+        const base = row * PLATFORMS;
+        const owners = [];
+        const xMasks = [];
+        const knownCol = new Array(PLAYERS).fill(null);
+        for (let col = 0; col < PLATFORMS; col++) {
+            const v = state.roomData[base + col];
+            owners.push(v === EMPTY ? null : v);
+            // 有正解的格子不看 X（顯示上也是如此）
+            xMasks.push(v === EMPTY ? (state.xMarkData[base + col] || 0) : 0);
+            if (v !== EMPTY) knownCol[v] = col;
+        }
+
+        const consistent = ALL_ASSIGNMENTS.filter(assign => assign.every((col, player) => {
+            if (knownCol[player] !== null) return col === knownCol[player];
+            return owners[col] === null && !(xMasks[col] & playerBit(player));
+        }));
+
+        const cols = [...knownCol];
+        const inferred = new Array(PLAYERS).fill(false);
+
+        if (consistent.length === 0) {
+            return { cols, inferred, complete: false, conflict: true, reason: rowConflictReason(knownCol, owners, xMasks) };
+        }
+
+        for (let player = 0; player < PLAYERS; player++) {
+            if (knownCol[player] !== null) continue;
+            const options = new Set(consistent.map(assign => assign[player]));
+            if (options.size === 1) {
+                cols[player] = consistent[0][player];
+                inferred[player] = true;
+            }
+        }
+
+        return { cols, inferred, complete: cols.every(c => c !== null), conflict: false, reason: null };
+    }
+
+    function rowConflictReason(knownCol, owners, xMasks) {
+        for (let player = 0; player < PLAYERS; player++) {
+            if (knownCol[player] !== null) continue;
+            const hasOption = owners.some((owner, col) => owner === null && !(xMasks[col] & playerBit(player)));
+            if (!hasOption) return `P${player + 1} 在此層已沒有可走的平台，請檢查 X 標記`;
+        }
+        return "此層的 X 標記互相矛盾，請檢查";
+    }
+
+    /**
+     * 分析整個盤面。
+     * @returns {{ rows: ReturnType<typeof analyzeRow>[], inferred: (number|null)[] }}
+     *   rows 依 row 排列（row 0 = 第 10 層）；inferred[index] = 推算出屬於哪位玩家（僅限空格）
+     */
+    function analyzeBoard(state) {
+        const rows = [];
+        const inferred = new Array(CELLS).fill(null);
+        for (let row = 0; row < LAYERS; row++) {
+            const result = analyzeRow(state, row);
+            result.inferred.forEach((isInferred, player) => {
+                if (isInferred) inferred[row * PLATFORMS + result.cols[player]] = player;
+            });
+            rows.push(result);
+        }
+        return { rows, inferred };
+    }
+
+    /**
+     * 玩家完整路線（含推算）：陣列索引 0 為第 1 層，
+     * 每項為 { platform, inferred } 或 null（未知）
+     */
+    function getPlayerRoute(analysis, player) {
+        const route = new Array(LAYERS).fill(null);
+        if (!isValidPlayer(player)) return route;
+        analysis.rows.forEach((r, row) => {
+            if (r.cols[player] !== null) {
+                route[LAYERS - 1 - row] = { platform: r.cols[player] + 1, inferred: r.inferred[player] };
+            }
+        });
+        return route;
+    }
+
+    /** 路線進度：known 為已知層數，nextLayer 為由下往上第一個未知層（全知則 null） */
+    function routeProgress(route) {
+        const firstUnknown = route.findIndex(step => step === null);
+        return {
+            known: route.filter(step => step !== null).length,
+            nextLayer: firstUnknown === -1 ? null : firstUnknown + 1
+        };
+    }
+
+    /**
+     * 比較更新前後，找出 player 的正解被其他玩家覆蓋的位置。
+     * @returns {{ layer: number, platform: number, by: number }[]}
+     */
+    function findOverwrites(beforeRoomData, afterRoomData, player) {
+        const result = [];
+        if (!isValidPlayer(player)) return result;
+        for (let i = 0; i < CELLS; i++) {
+            const after = afterRoomData[i];
+            if (beforeRoomData[i] === player && after !== player && after !== EMPTY) {
+                const { layer, platform } = cellPosition(i);
+                result.push({ layer, platform, by: after });
+            }
+        }
+        return result;
+    }
+
     // --- 快捷鍵 ---
 
     /** 快捷鍵第一位數字 → 層數（0 代表第 10 層） */
@@ -261,6 +393,7 @@
         playerBit, playersInMask, describeCell,
         enforceOnePerRow, overwriteWarning, toggleCell, applyRemoteUpdate, applyPath,
         getPlayerPath, formatPath,
+        analyzeRow, analyzeBoard, getPlayerRoute, routeProgress, findOverwrites,
         shortcutLayer, shortcutIndex,
         filterRoomCode
     };

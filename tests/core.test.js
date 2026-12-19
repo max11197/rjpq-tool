@@ -308,3 +308,157 @@ describe('房號過濾', () => {
         assert.equal(RJPQ.filterRoomCode('房號'), '');
     });
 });
+
+describe('推算 analyzeRow / analyzeBoard', () => {
+    const row1 = 9; // 第 1 層
+    const set = (s, layer, platform, player) => { s.roomData[RJPQ.cellIndex(layer, platform)] = player; };
+    const x = (s, layer, platform, ...players) => {
+        for (const p of players) s.xMarkData[RJPQ.cellIndex(layer, platform)] |= RJPQ.playerBit(p);
+    };
+
+    test('空層無任何推算', () => {
+        const r = RJPQ.analyzeRow(RJPQ.createBoard(), row1);
+        assert.deepEqual(r.cols, [null, null, null, null]);
+        assert.equal(r.complete, false);
+        assert.equal(r.conflict, false);
+    });
+
+    test('同層 3 人已知 → 推得最後一人', () => {
+        const s = RJPQ.createBoard();
+        set(s, 1, 2, P1); set(s, 1, 3, P2); set(s, 1, 4, P3);
+        const r = RJPQ.analyzeRow(s, row1);
+        assert.deepEqual(r.cols, [1, 2, 3, 0]);
+        assert.deepEqual(r.inferred, [false, false, false, true]);
+        assert.equal(r.complete, true);
+    });
+
+    test('同層 2 人已知 → 無法推算', () => {
+        const s = RJPQ.createBoard();
+        set(s, 1, 1, P1); set(s, 1, 2, P2);
+        const r = RJPQ.analyzeRow(s, row1);
+        assert.deepEqual(r.cols, [0, 1, null, null]);
+        assert.equal(r.complete, false);
+    });
+
+    test('X 排除：某人 3 格打 X → 剩下那格是他的', () => {
+        const s = RJPQ.createBoard();
+        x(s, 1, 1, P1); x(s, 1, 2, P1); x(s, 1, 4, P1);
+        const r = RJPQ.analyzeRow(s, row1);
+        assert.equal(r.cols[P1], 2);
+        assert.equal(r.inferred[P1], true);
+    });
+
+    test('X 排除：被他人佔走的格子也算排除', () => {
+        const s = RJPQ.createBoard();
+        set(s, 1, 1, P2);
+        x(s, 1, 2, P1); x(s, 1, 3, P1);
+        const r = RJPQ.analyzeRow(s, row1);
+        assert.equal(r.cols[P1], 3);
+    });
+
+    test('交叉推論：某格只剩一人能走', () => {
+        // 第 4 格：P1、P2、P3 都打 X → 只有 P4 能走第 4 格
+        const s = RJPQ.createBoard();
+        x(s, 1, 4, P1, P2, P3);
+        const r = RJPQ.analyzeRow(s, row1);
+        assert.equal(r.cols[P4], 3);
+        assert.equal(r.inferred[P4], true);
+        assert.deepEqual(r.cols.slice(0, 3), [null, null, null]);
+    });
+
+    test('連鎖推論：推得一人後再推得下一人', () => {
+        // P1 已知第 1 格；P2 在第 2、3 格打 X → P2 = 第 4 格；P3 在第 2 格打 X → P3 = 第 3 格；P4 = 第 2 格
+        const s = RJPQ.createBoard();
+        set(s, 1, 1, P1);
+        x(s, 1, 2, P2); x(s, 1, 3, P2);
+        x(s, 1, 2, P3);
+        const r = RJPQ.analyzeRow(s, row1);
+        assert.deepEqual(r.cols, [0, 3, 2, 1]);
+        assert.deepEqual(r.inferred, [false, true, true, true]);
+    });
+
+    test('矛盾：某人 4 格都打 X', () => {
+        const s = RJPQ.createBoard();
+        x(s, 1, 1, P2); x(s, 1, 2, P2); x(s, 1, 3, P2); x(s, 1, 4, P2);
+        const r = RJPQ.analyzeRow(s, row1);
+        assert.equal(r.conflict, true);
+        assert.match(r.reason, /P2/);
+        assert.ok(r.inferred.every(v => !v), '矛盾時不推算');
+    });
+
+    test('矛盾：唯一剩下的格子被自己打 X', () => {
+        const s = RJPQ.createBoard();
+        set(s, 1, 1, P1); set(s, 1, 2, P2); set(s, 1, 3, P3);
+        x(s, 1, 4, P4);
+        const r = RJPQ.analyzeRow(s, row1);
+        assert.equal(r.conflict, true);
+        assert.match(r.reason, /P4/);
+    });
+
+    test('矛盾：兩人都只能走同一格', () => {
+        const s = RJPQ.createBoard();
+        x(s, 1, 1, P1, P2); x(s, 1, 2, P1, P2); x(s, 1, 3, P1, P2);
+        const r = RJPQ.analyzeRow(s, row1);
+        assert.equal(r.conflict, true);
+        assert.match(r.reason, /互相矛盾/);
+    });
+
+    test('有正解的格子忽略殘留的 X', () => {
+        const s = RJPQ.createBoard();
+        set(s, 1, 1, P1);
+        x(s, 1, 1, P1);
+        assert.equal(RJPQ.analyzeRow(s, row1).conflict, false);
+    });
+
+    test('analyzeBoard 的 inferred 對應到格子索引', () => {
+        const s = RJPQ.createBoard();
+        set(s, 10, 1, P1); set(s, 10, 2, P2); set(s, 10, 3, P3);
+        const a = RJPQ.analyzeBoard(s);
+        assert.equal(a.inferred[RJPQ.cellIndex(10, 4)], P4);
+        assert.equal(a.inferred.filter(v => v !== null).length, 1);
+        assert.equal(a.rows[0].complete, true);
+        assert.equal(a.rows[9].complete, false);
+    });
+});
+
+describe('路線與進度', () => {
+    test('getPlayerRoute 包含推算值並標記', () => {
+        const s = RJPQ.createBoard();
+        s.roomData[RJPQ.cellIndex(1, 4)] = P1;
+        s.roomData[RJPQ.cellIndex(2, 1)] = P2;
+        s.roomData[RJPQ.cellIndex(2, 2)] = P3;
+        s.roomData[RJPQ.cellIndex(2, 3)] = P4;
+        const route = RJPQ.getPlayerRoute(RJPQ.analyzeBoard(s), P1);
+        assert.deepEqual(route[0], { platform: 4, inferred: false });
+        assert.deepEqual(route[1], { platform: 4, inferred: true });
+        assert.equal(route[2], null);
+    });
+
+    test('routeProgress', () => {
+        const step = { platform: 1, inferred: false };
+        assert.deepEqual(RJPQ.routeProgress(new Array(10).fill(null)), { known: 0, nextLayer: 1 });
+        assert.deepEqual(RJPQ.routeProgress([step, step, null, step, null, null, null, null, null, null]), { known: 3, nextLayer: 3 });
+        assert.deepEqual(RJPQ.routeProgress(new Array(10).fill(step)), { known: 10, nextLayer: null });
+    });
+
+    test('未選玩家時路線全為 null', () => {
+        const route = RJPQ.getPlayerRoute(RJPQ.analyzeBoard(RJPQ.createBoard()), -1);
+        assert.ok(route.every(v => v === null));
+    });
+});
+
+describe('findOverwrites', () => {
+    test('只回報被「其他玩家」覆蓋的自己的格子', () => {
+        const before = RJPQ.createBoard().roomData;
+        before[RJPQ.cellIndex(3, 1)] = P1;
+        before[RJPQ.cellIndex(4, 2)] = P1;
+        before[RJPQ.cellIndex(5, 3)] = P1;
+        before[RJPQ.cellIndex(6, 4)] = P2;
+        const after = [...before];
+        after[RJPQ.cellIndex(3, 1)] = P2;      // 被 P2 覆蓋
+        after[RJPQ.cellIndex(4, 2)] = EMPTY;   // 被清除（不算覆蓋）
+        after[RJPQ.cellIndex(6, 4)] = P3;      // 別人的格子
+        assert.deepEqual(RJPQ.findOverwrites(before, after, P1), [{ layer: 3, platform: 1, by: P2 }]);
+        assert.deepEqual(RJPQ.findOverwrites(before, after, -1), []);
+    });
+});

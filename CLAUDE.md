@@ -41,6 +41,13 @@
 - `roomData` / `xMarkData` 會在收到 `INIT`/`FULL_SYNC` 時被整個替換，不要長期持有舊陣列參照；呼叫 core 函式時每次現組 `{ roomData, xMarkData }`。
 - `selectedColor` = 本機目前代表的玩家（-1 為未選），`isXMarkMode[4]` 為各玩家 X 模式開關（僅本機，不同步）。
 
+## 推算（`analyzeBoard`）
+
+- 每層 4 人的正解是 1~4 的排列，只有 24 種；`analyzeRow` 列舉與現有正解、X 標記相容的排列，所有相容排列都指向同一格的玩家即為「推算」。涵蓋剩最後一格、X 排除、某格只剩一人能走與連鎖推論。
+- 沒有相容排列 → 該層 `conflict`，附 `reason`；矛盾層不做推算。
+- 推算結果**不寫入 `roomData`、不同步**，各端由同一份盤面自行計算；`renderPlatforms()` 會更新全域 `boardAnalysis`，繪製、路線、進度都讀它。
+- UI：推算格為虛線框淡色、點擊即轉為正解（他人點擊會先確認）；層號旁 ✓ / ⚠；玩家按鈕下顯示進度（已知層數、下一個未知層）；遠端更新覆蓋自己的正解時 `showToast` 提示（`findOverwrites`）。
+
 ## P2P 同步
 
 - 星狀拓撲：第一個進房者以 Peer ID `rjpq-room-v1-<房號>` 成為 Host；其他人 2 秒內連不上 Host 就嘗試自己接管。
@@ -66,4 +73,5 @@
 
 - UI 文字、註解皆使用繁體中文。
 - Vanilla JS、全域函式（HTML 用 inline `onclick` 呼叫），不引入框架或建置工具。
-- commit 訊息使用繁體中文簡述。分支：`develop` 開發，`main` 為主線。
+- commit 訊息格式（繁體中文）：第一行 `<type>: 摘要`，type 用 `feat` / `fix` / `refactor` / `test` / `docs` / `style` / `chore`；空一行後，多個改動逐行以 `- ` 列出（第一行後一定要空行，否則 GUI 會把整段當成摘要）。**不加 `Co-Authored-By` 等署名行。**
+- 分支：`develop` 開發，`main` 為主線。

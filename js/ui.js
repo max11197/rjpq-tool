@@ -2,11 +2,14 @@
    平台繪製（主頁與懸浮視窗共用）
    ========================================================= */
 
+// 最近一次的盤面分析（推算、每層狀態），於 renderPlatforms 更新
+let boardAnalysis = RJPQ.analyzeBoard(RJPQ.createBoard());
+
 /**
  * 在 container 內繪製 10x4 平台格。
  * @param {HTMLElement} container 目標容器（可位於懸浮視窗的 document）
  * @param {{ compact?: boolean, win?: Window }} options
- *   compact: 懸浮視窗精簡模式（不顯示平台編號、不支援長按）
+ *   compact: 懸浮視窗精簡模式（不顯示平台編號與層狀態、不支援長按）
  *   win: 點擊時確認框要顯示在哪個視窗
  */
 function buildPlatformGrid(container, { compact = false, win = window } = {}) {
@@ -16,12 +19,21 @@ function buildPlatformGrid(container, { compact = false, win = window } = {}) {
     container.replaceChildren();
 
     for (let row = 0; row < RJPQ.LAYERS; row++) {
+        const layer = RJPQ.LAYERS - row;
+        const rowInfo = boardAnalysis.rows[row];
+
         const rowDiv = doc.createElement("div");
         rowDiv.className = "row-group";
 
         const label = doc.createElement("div");
         label.className = "row-label";
-        label.innerText = RJPQ.LAYERS - row;
+        label.innerText = layer;
+        if (rowInfo.conflict) {
+            label.classList.add("row-conflict");
+            label.title = rowInfo.reason;
+        } else if (rowInfo.complete) {
+            label.classList.add("row-complete");
+        }
         rowDiv.appendChild(label);
 
         const wrapper = doc.createElement("div");
@@ -30,6 +42,7 @@ function buildPlatformGrid(container, { compact = false, win = window } = {}) {
         for (let col = 0; col < RJPQ.PLATFORMS; col++) {
             const index = row * RJPQ.PLATFORMS + col;
             const { owner, xPlayers } = RJPQ.describeCell(state, index);
+            const inferredPlayer = boardAnalysis.inferred[index];
             const platformText = compact ? "" : String(col + 1);
 
             const cell = doc.createElement("div");
@@ -38,6 +51,10 @@ function buildPlatformGrid(container, { compact = false, win = window } = {}) {
 
             if (owner !== null) {
                 cell.classList.add(`active-${owner}`);
+                cell.innerText = platformText;
+            } else if (inferredPlayer !== null) {
+                cell.classList.add("inferred", `inferred-${inferredPlayer}`);
+                cell.title = `推算：玩家 ${inferredPlayer + 1} 的平台（點擊確認）`;
                 cell.innerText = platformText;
             } else if (xPlayers.length > 0) {
                 cell.classList.add("x-mark");
@@ -65,8 +82,23 @@ function buildPlatformGrid(container, { compact = false, win = window } = {}) {
 
             wrapper.appendChild(cell);
         }
-
         rowDiv.appendChild(wrapper);
+
+        if (!compact) {
+            const status = doc.createElement("div");
+            status.className = "row-status";
+            if (rowInfo.conflict) {
+                status.classList.add("row-conflict");
+                status.innerText = "⚠";
+                status.title = rowInfo.reason;
+            } else if (rowInfo.complete) {
+                status.classList.add("row-complete");
+                status.innerText = "✓";
+                status.title = "此層 4 人平台皆已知";
+            }
+            rowDiv.appendChild(status);
+        }
+
         container.appendChild(rowDiv);
     }
 }
@@ -79,14 +111,60 @@ function xMarkGradient(players) {
 }
 
 function renderPlatforms() {
+    boardAnalysis = RJPQ.analyzeBoard({ roomData, xMarkData });
     buildPlatformGrid(document.getElementById("platforms"));
     renderPath();
+    renderProgress();
     refreshStatusWindow();
 }
 
+/** 上方路線：含推算值（推算的數字以不同樣式顯示） */
 function renderPath() {
     const pathEl = document.getElementById("path");
-    if (pathEl) pathEl.innerText = RJPQ.formatPath(RJPQ.getPlayerPath(roomData, selectedColor));
+    if (!pathEl) return;
+    const route = RJPQ.getPlayerRoute(boardAnalysis, selectedColor);
+    pathEl.replaceChildren();
+    route.forEach((step, i) => {
+        if (i === 5) pathEl.appendChild(document.createTextNode(" "));
+        const span = document.createElement("span");
+        span.className = "path-step";
+        if (step === null) {
+            span.innerText = "?";
+        } else {
+            span.innerText = step.platform;
+            if (step.inferred) {
+                span.classList.add("inferred");
+                span.title = `第 ${i + 1} 層為推算結果`;
+            }
+        }
+        pathEl.appendChild(span);
+    });
+}
+
+/** 各玩家按鈕下方的進度：已知層數與下一個未知層 */
+function renderProgress() {
+    for (let p = 0; p < RJPQ.PLAYERS; p++) {
+        const el = document.getElementById("progress" + p);
+        if (!el) continue;
+        const { known, nextLayer } = RJPQ.routeProgress(RJPQ.getPlayerRoute(boardAnalysis, p));
+        el.classList.toggle("done", nextLayer === null);
+        el.classList.toggle("stuck", nextLayer !== null && boardAnalysis.rows[RJPQ.LAYERS - nextLayer].conflict);
+        if (nextLayer === null) {
+            el.innerText = "✓ 路線完成";
+        } else if (known === 0) {
+            el.innerText = "尚無資料";
+        } else {
+            el.innerText = `${known}/10・下一層 ${nextLayer}`;
+        }
+    }
+}
+
+/** 遠端更新覆蓋了自己的正解時提示 */
+function notifyOverwrites(beforeRoomData) {
+    const overwrites = RJPQ.findOverwrites(beforeRoomData, roomData, selectedColor);
+    if (overwrites.length === 0) return;
+    const detail = overwrites.map(o => `第 ${o.layer} 層被玩家 ${o.by + 1} 覆蓋`).join("、");
+    showToast(`⚠ 你的平台${detail}`);
 }
 
 /* =========================================================
@@ -178,7 +256,11 @@ async function clickPlatform(index, { win = window, isX } = {}) {
     }
     const useX = isX !== undefined ? isX : isXMarkMode[player];
 
-    const warning = RJPQ.overwriteWarning({ roomData, xMarkData }, index, player, useX);
+    const inferredPlayer = boardAnalysis.inferred[index];
+    const warning = RJPQ.overwriteWarning({ roomData, xMarkData }, index, player, useX) ||
+        (!useX && inferredPlayer !== null && inferredPlayer !== player
+            ? `此平台推算為玩家 ${inferredPlayer + 1} 的位置，確定要標記為自己的嗎？`
+            : null);
     if (warning && !(await showCustomConfirm(warning, win))) return;
 
     // 等待確認期間盤面可能被同步覆蓋，因此重新取得最新狀態
@@ -282,6 +364,24 @@ function hideShortcutBubble() {
     }
 }
 
+const TOAST_MS = 4000;
+let toastTimer = null;
+
+/** 短暫提示（主頁與懸浮視窗同時顯示） */
+function showToast(text) {
+    const els = [document.getElementById('toast')];
+    const win = getStatusWindow();
+    if (win) els.push(win.document.getElementById('pip-toast'));
+    for (const el of els.filter(Boolean)) {
+        el.innerText = text;
+        el.style.display = 'block';
+    }
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => {
+        for (const el of els.filter(Boolean)) el.style.display = 'none';
+    }, TOAST_MS);
+}
+
 function shortcutBubbleElements() {
     const els = [document.getElementById('shortcut-bubble')];
     if (statusWindow && !statusWindow.closed) {
@@ -316,6 +416,15 @@ const STATUS_WINDOW_CSS = `
     .platform-cell.active-1 { background: var(--color-1); box-shadow: 0 0 8px var(--color-1); }
     .platform-cell.active-2 { background: var(--color-2); box-shadow: 0 0 8px var(--color-2); }
     .platform-cell.active-3 { background: var(--color-3); box-shadow: 0 0 8px var(--color-3); }
+    .platform-cell.inferred-0 { border: 2px dashed var(--color-0); background: color-mix(in srgb, var(--color-0) 30%, #334155); }
+    .platform-cell.inferred-1 { border: 2px dashed var(--color-1); background: color-mix(in srgb, var(--color-1) 30%, #334155); }
+    .platform-cell.inferred-2 { border: 2px dashed var(--color-2); background: color-mix(in srgb, var(--color-2) 30%, #334155); }
+    .platform-cell.inferred-3 { border: 2px dashed var(--color-3); background: color-mix(in srgb, var(--color-3) 30%, #334155); }
+    .platform-cell.inferred { box-sizing: border-box; }
+    .row-label.row-complete { color: #4ade80; }
+    .row-label.row-conflict { color: #f87171; font-weight: bold; }
+    .pip-toast { display: none; background: rgba(248, 113, 113, 0.95); color: white; padding: 8px; border-radius: 8px;
+        font-weight: bold; font-size: 12px; text-align: center; margin-top: 10px; }
     .pip-bubble { display: none; background: rgba(56, 189, 248, 0.95); color: #0f172a; padding: 10px; border-radius: 8px;
         font-weight: bold; font-size: 14px; text-align: center; margin-top: 10px; box-shadow: 0 4px 10px rgba(56, 189, 248, 0.4); }
 `;
@@ -395,7 +504,11 @@ function setupStatusWindow(win) {
     bubble.id = "pip-shortcut-bubble";
     bubble.className = "pip-bubble";
 
-    doc.body.replaceChildren(title, controls, grid, bubble);
+    const toast = doc.createElement('div');
+    toast.id = "pip-toast";
+    toast.className = "pip-toast";
+
+    doc.body.replaceChildren(title, controls, grid, bubble, toast);
 
     win.addEventListener('keydown', createShortcutHandler(win));
     win.addEventListener('pagehide', () => {

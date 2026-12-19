@@ -134,18 +134,22 @@
             <div class="player-control">
                 <button class="color-btn btn-0" id="btn0" onclick="setSelectedColor(0)">玩家 1 (101)</button>
                 <label class="xmode-label"><input type="checkbox" id="chkXMode0" onchange="toggleXMode(0)"> X標記模式</label>
+                <span class="player-progress" id="progress0">尚無資料</span>
             </div>
             <div class="player-control">
                 <button class="color-btn btn-1" id="btn1" onclick="setSelectedColor(1)">玩家 2 (102)</button>
                 <label class="xmode-label"><input type="checkbox" id="chkXMode1" onchange="toggleXMode(1)"> X標記模式</label>
+                <span class="player-progress" id="progress1">尚無資料</span>
             </div>
             <div class="player-control">
                 <button class="color-btn btn-2" id="btn2" onclick="setSelectedColor(2)">玩家 3 (103)</button>
                 <label class="xmode-label"><input type="checkbox" id="chkXMode2" onchange="toggleXMode(2)"> X標記模式</label>
+                <span class="player-progress" id="progress2">尚無資料</span>
             </div>
             <div class="player-control">
                 <button class="color-btn btn-3" id="btn3" onclick="setSelectedColor(3)">玩家 4 (104)</button>
                 <label class="xmode-label"><input type="checkbox" id="chkXMode3" onchange="toggleXMode(3)"> X標記模式</label>
+                <span class="player-progress" id="progress3">尚無資料</span>
             </div>
             <div class="control-actions">
                 <button class="reset-btn" onclick="requestReset()">重設</button>
@@ -187,6 +191,10 @@
                     <p>觸發重設確認並清空所有位置</p>
                 </div>
                 <div class="instruction-item">
+                    <span class="key">虛線框平台</span>
+                    <p>由隊友標記或 X 標記推算出的平台，點擊即可確認；層數旁 ✓ 表示該層已全部已知，⚠ 表示標記互相矛盾</p>
+                </div>
+                <div class="instruction-item">
                     <span class="key">滑鼠左鍵長按平台</span>
                     <p>顯示 O/X 快速輸入面板 (不受 X 模式限制)</p>
                 </div>
@@ -207,6 +215,9 @@
 
     <!-- 畫面中央的快捷鍵提示氣泡 -->
     <div id="shortcut-bubble"></div>
+
+    <!-- 短暫提示（例如平台被隊友覆蓋） -->
+    <div id="toast"></div>
 
     <!-- 隱藏的 DOM，用於接收並處理螢幕畫面 -->
     <video id="screenVideo" autoplay hidden></video>
