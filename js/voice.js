@@ -6,7 +6,9 @@
    ========================================================= */
 
 const SpeechRecognitionImpl = window.SpeechRecognition || window.webkitSpeechRecognition;
-const VOICE_SUPPORTED = !!SpeechRecognitionImpl;
+// 暫時隱藏語音功能（Chrome 辨識服務會卡死，見 git log）；改回 false 即可恢復
+const VOICE_HIDDEN = true;
+const VOICE_SUPPORTED = !VOICE_HIDDEN && !!SpeechRecognitionImpl;
 const VOICE_UNSUPPORTED_MSG = "此瀏覽器不支援語音辨識，請使用 Chrome 或 Edge";
 
 const VOICE_STORAGE = {
@@ -36,6 +38,7 @@ let recognition = null;
 let voiceRestartTimer = null;
 let voiceRestartAt = 0;      // 預定重啟時間（背景分頁計時器會被延後，音量取樣時也會檢查）
 let voiceNetworkRetries = 0;
+let voiceStallRestarts = 0;  // 連續因「有聲音沒結果」重啟的次數
 let voiceNextRestartMs = VOICE_RESTART_MS;
 let voiceLastRecEventAt = 0; // 最近一次收到任何辨識事件的時間（卡住偵測用）
 let voiceLastResultAt = 0;   // 最近一次收到辨識結果（或辨識開始）的時間（卡住偵測用）
@@ -126,6 +129,7 @@ function isVoiceDebug() {
 /* ---------- 開關 ---------- */
 
 function toggleVoice(win = window) {
+    if (VOICE_HIDDEN) return;
     if (voiceEnabled) stopVoice();
     else startVoice(win);
 }
@@ -144,6 +148,7 @@ function startVoice(win = window) {
     voiceEnabled = true;
     voiceNetworkRetries = 0;
     voiceNextRestartMs = VOICE_RESTART_MS;
+    voiceStallRestarts = 0;
     resetVoiceBuffer();
     startRecognition();
     startVoiceMeter();
@@ -218,10 +223,20 @@ function discardRecognition() {
 }
 
 /** 立即丟棄目前的辨識，稍後以新物件重新開始 */
-function restartRecognition(reason) {
+function restartRecognition(reason, stalled = false) {
     if (!voiceEnabled) return;
     voiceDebugLog("restart:", reason);
     discardRecognition();
+    if (stalled) {
+        // 連續重啟仍沒有任何結果（log 只有 start/audiostart、沒有 speechstart）：
+        // 辨識服務可能卡在舊的音訊連線，拉長間隔，並放掉第二路麥克風讓辨識獨佔後重開
+        voiceStallRestarts++;
+        voiceNextRestartMs = Math.min(500 * 2 ** (voiceStallRestarts - 1), 4000);
+        if (voiceStallRestarts >= 2) {
+            stopVoiceMeter();
+            setTimeout(() => { if (voiceEnabled) startVoiceMeter(); }, voiceNextRestartMs + 500);
+        }
+    }
     scheduleRecognitionRestart();
 }
 
@@ -241,7 +256,7 @@ function checkVoiceStall() {
     const speechLevel = voiceSettings.threshold > 0 ? voiceSettings.threshold : VOICE_SPEECH_LEVEL;
     const spokeAt = voiceFirstLoudSince(voiceLastResultAt + VOICE_STALL_TAIL_MS, speechLevel);
     if (spokeAt && now - spokeAt > VOICE_STALL_MS) {
-        restartRecognition("有聲音但沒有辨識結果");
+        restartRecognition("有聲音但沒有辨識結果", true);
     }
 }
 
@@ -271,14 +286,31 @@ function stripConsumedText(index, alts) {
     const rest = [];
     for (const alt of alts) {
         const compact = alt.replace(/\s+/g, "");
-        if (!compact.startsWith(done)) continue;
-        const r = compact.slice(done.length);
+        let r;
+        if (compact.startsWith(done)) {
+            r = compact.slice(done.length);
+        } else {
+            // 同一段繼續說時，Chrome 常會改寫前面已辨識的字（「一」→「1」、「以」），
+            // 改比對解析後的平台序列，多出來的號碼才是新說的
+            r = extraPlatformsText(done, compact);
+            if (!r) voiceDebugLog("丟棄（與已執行文字不符）:", JSON.stringify(compact), "已執行:", JSON.stringify(done));
+        }
         if (r && !rest.includes(r)) rest.push(r);
     }
     return rest;
 }
 
+/** current 解析出的平台序列若以 done 的序列開頭，回傳多出來的號碼（字串），否則 "" */
+function extraPlatformsText(done, current) {
+    const a = RJPQ.parseVoiceAnswers(done, { fuzzy: true });
+    const b = RJPQ.parseVoiceAnswers(current, { fuzzy: true });
+    if (!a.ok || !b.ok || b.platforms.length <= a.platforms.length) return "";
+    if (!a.platforms.every((p, i) => p === b.platforms[i])) return "";
+    return b.platforms.slice(a.platforms.length).join("");
+}
+
 function handleVoiceResult(e) {
+    voiceStallRestarts = 0;
     voiceNetworkRetries = 0;
     voiceNextRestartMs = VOICE_RESTART_MS;
     voiceLastResultAt = Date.now();
@@ -680,6 +712,12 @@ function syncPopupVoice() {
 function initVoiceUI() {
     const bar = document.getElementById('voice-controls');
     if (!bar) return;
+    if (VOICE_HIDDEN) {
+        bar.style.display = 'none';
+        const intro = document.querySelector('.instruction-voice');
+        if (intro) intro.style.display = 'none';
+        return;
+    }
 
     const wakeChk = document.getElementById('voiceWakeEnabled');
     const wakeInput = document.getElementById('voiceWakeWord');
