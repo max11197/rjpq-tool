@@ -627,7 +627,23 @@ describe('房間成員 analyzePresence', () => {
 
     test('最早進房者負責回應，並分開計算玩家與觀察者', () => {
         const r = RJPQ.analyzePresence([m('me', 'k', 30), m('b', 'k', 10), m('c', 'k', 20, true)], 'me', 'k');
-        assert.deepEqual(r, { self: true, wrongPassword: false, responderId: 'b', players: 2, observers: 1 });
+        assert.deepEqual(r, {
+            self: true, wrongPassword: false, responderId: 'b', players: 2, observers: 1,
+            total: 3, rank: 2, isRepresentative: false
+        });
+    });
+
+    test('rank 為進房名次，最早進房者是全站統計的代表', () => {
+        const r = RJPQ.analyzePresence([m('b', 'k', 20), m('me', 'k', 10)], 'me', 'k');
+        assert.equal(r.rank, 0);
+        assert.equal(r.isRepresentative, true);
+        assert.equal(r.total, 2);
+    });
+
+    test('total 與 rank 不分密碼（錯誤密碼者也佔名額）', () => {
+        const r = RJPQ.analyzePresence([m('a', 'other', 1), m('me', 'k', 2)], 'me', 'k');
+        assert.equal(r.total, 2);
+        assert.equal(r.rank, 1);
     });
 
     test('進房時間相同時以 id 決定', () => {
@@ -650,5 +666,102 @@ describe('房間成員 analyzePresence', () => {
         const r = RJPQ.analyzePresence([m('a', 'k', 'x'), m('me', 'k', 9), null, { v: 'k', t: 0 }], 'me', 'k');
         assert.equal(r.responderId, 'me');
         assert.equal(r.players, 2);
+    });
+});
+
+describe('全站統計 summarizeRooms', () => {
+    test('彙整房間數與連線數', () => {
+        const s = RJPQ.summarizeRooms([{ r: 'a', n: 4 }, { r: 'b', n: 5 }]);
+        assert.equal(s.rooms, 2);
+        assert.equal(s.users, 9);
+        assert.equal(s.sizes.get('b'), 5);
+    });
+
+    test('代表交接時同一房兩筆，取較大者', () => {
+        const s = RJPQ.summarizeRooms([{ r: 'a', n: 4 }, { r: 'a', n: 3 }]);
+        assert.equal(s.rooms, 1);
+        assert.equal(s.users, 4);
+    });
+
+    test('格式不合法的項目忽略，n 不合法時算 1 人', () => {
+        const s = RJPQ.summarizeRooms([null, { n: 3 }, { r: '', n: 2 }, { r: 'a', n: 'x' }, { r: 'b', n: -1 }]);
+        assert.equal(s.rooms, 2);
+        assert.equal(s.users, 2);
+    });
+
+    test('非陣列視為空', () => {
+        assert.deepEqual(
+            { rooms: RJPQ.summarizeRooms(undefined).rooms, users: RJPQ.summarizeRooms(undefined).users },
+            { rooms: 0, users: 0 }
+        );
+    });
+});
+
+describe('進房檢查 checkRoomAdmission', () => {
+    const summary = RJPQ.summarizeRooms([{ r: 'a', n: 4 }, { r: 'b', n: 4 }]);
+    const limits = (maxRooms, maxUsers) => ({ maxRooms, maxUsers });
+
+    test('房間數與人數都未滿可開新房', () => {
+        assert.deepEqual(RJPQ.checkRoomAdmission(summary, 'c', limits(3, 9)), { ok: true, existing: false });
+    });
+
+    test('房間數已滿不能開新房', () => {
+        const r = RJPQ.checkRoomAdmission(summary, 'c', limits(2, 100));
+        assert.equal(r.ok, false);
+        assert.equal(r.reason, 'rooms');
+    });
+
+    test('全站人數已滿不能開新房', () => {
+        const r = RJPQ.checkRoomAdmission(summary, 'c', limits(10, 8));
+        assert.equal(r.ok, false);
+        assert.equal(r.reason, 'users');
+    });
+
+    test('已存在的房間即使全站已滿也放行', () => {
+        assert.deepEqual(RJPQ.checkRoomAdmission(summary, 'a', limits(2, 8)), { ok: true, existing: true });
+    });
+
+    test('取不到統計時放行（不因統計故障擋人）', () => {
+        assert.equal(RJPQ.checkRoomAdmission(null, 'a', limits(0, 0)).ok, true);
+    });
+
+    test('serverFullText 依原因產生提示，未滿為空字串', () => {
+        assert.match(RJPQ.serverFullText(summary, limits(2, 100)), /房間已達上限（2 \/ 2 間）/);
+        assert.match(RJPQ.serverFullText(summary, limits(10, 8)), /在線人數已達上限（8 \/ 8 人）/);
+        assert.equal(RJPQ.serverFullText(summary, limits(10, 100)), '');
+        assert.equal(RJPQ.serverFullText(null), '');
+    });
+
+    test('預設上限留有餘裕：容納公會 5 隊，全站連線不超過免費方案 200 的一半', () => {
+        const { maxRooms, maxRoomMembers, maxUsers } = RJPQ.LIMITS;
+        assert.ok(maxRooms >= 5, '至少 5 間房');
+        assert.ok(maxUsers >= 5 * 4, '至少 5 隊 × 4 人');
+        assert.ok(maxUsers + maxRoomMembers <= 100, '已滿後既有房間仍可補到每房上限');
+    });
+});
+
+describe('節流 createRateLimiter', () => {
+    test('瞬間可送出 burst 則，之後要等待', () => {
+        const lim = RJPQ.createRateLimiter({ rate: 2, burst: 3 }, 0);
+        assert.equal(lim.take(0), 0);
+        assert.equal(lim.take(0), 0);
+        assert.equal(lim.take(0), 0);
+        assert.equal(lim.take(0), 500);
+    });
+
+    test('額度依時間回復，不超過 burst', () => {
+        const lim = RJPQ.createRateLimiter({ rate: 2, burst: 2 }, 0);
+        lim.take(0); lim.take(0);
+        assert.equal(lim.take(250), 250, '回復半個額度，還要再等 250ms');
+        assert.equal(lim.take(500), 0);
+        assert.equal(lim.take(100000), 0);
+        assert.equal(lim.take(100000), 0);
+        assert.ok(lim.take(100000) > 0, '閒置很久也只回復到 burst');
+    });
+
+    test('時間倒退不會增加額度', () => {
+        const lim = RJPQ.createRateLimiter({ rate: 1, burst: 1 }, 1000);
+        assert.equal(lim.take(1000), 0);
+        assert.ok(lim.take(0) > 0);
     });
 });

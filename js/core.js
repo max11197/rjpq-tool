@@ -570,6 +570,9 @@
      *   wrongPassword : 最早進房者的驗證碼與自己不同 → 自己密碼錯誤
      *   responderId   : 同密碼成員中最早進房者，負責回應新成員的同步請求
      *   players / observers : 同密碼的玩家數、觀察者數（含自己）
+     *   total         : 大廳全部連線數（不分密碼，含自己）
+     *   rank          : 自己在進房順序中的名次（0 起算），超過每房上限即視為房間已滿
+     *   isRepresentative : 自己是大廳最早進房者，負責向全站統計回報本房人數
      */
     function analyzePresence(members, myId, myVerifier) {
         const list = (Array.isArray(members) ? members : [])
@@ -578,14 +581,103 @@
             .sort((a, b) => (a.t - b.t) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
         const same = list.filter(m => m.v === myVerifier);
         if (!list.some(m => m.id === myId)) {
-            return { self: false, wrongPassword: false, responderId: null, players: 0, observers: 0 };
+            return {
+                self: false, wrongPassword: false, responderId: null, players: 0, observers: 0,
+                total: list.length, rank: -1, isRepresentative: false
+            };
         }
+        const rank = list.findIndex(m => m.id === myId);
         return {
             self: true,
             wrongPassword: list[0].v !== myVerifier,
             responderId: same[0].id,
             players: same.filter(m => !m.obs).length,
-            observers: same.filter(m => m.obs).length
+            observers: same.filter(m => m.obs).length,
+            total: list.length,
+            rank,
+            isRepresentative: rank === 0
+        };
+    }
+
+    // --- 容量上限與節流 ---
+
+    /**
+     * 全站上限。Supabase 免費方案：同時連線 200、每秒 100 則（含每位接收者）、每月 200 萬則。
+     * 上限刻意不設滿：全站 40 連線（公會 5 隊 × 8，約免費方案的 1/5），房間數 8 間；
+     * 兩者都只擋開新房間，已存在的房間只受每房連線數限制。計算見 docs/capacity.md。
+     */
+    const LIMITS = {
+        maxRooms: 8,               // 同時進行的房間數（以房號計）
+        maxUsers: 40,              // 全站連線數，達到後不能再開新房間
+        maxRoomMembers: 8,         // 每房連線數：玩家 + 觀察者，同一人電腦 + 手機算 2
+        sendRate: 2,               // 每個連線每秒可送出的訊息數（持續）
+        sendBurst: 6,              // 可瞬間送出的訊息數（語音一次報多層、連點）；8 人房 = 48 則，低於每秒 100
+        idleMs: 30 * 60 * 1000     // 房內沒有任何操作或訊息多久後自動斷線，釋出名額
+    };
+
+    /**
+     * 彙整全站統計。entries 為各房代表回報的 [{ r: 房間標記, n: 該房連線數 }]；
+     * 代表交接期間同一房可能有兩筆，取較大者。
+     * 回傳 { rooms, users, sizes: Map<房間標記, 連線數> }
+     */
+    function summarizeRooms(entries) {
+        const sizes = new Map();
+        for (const e of Array.isArray(entries) ? entries : []) {
+            if (!e || typeof e.r !== 'string' || !e.r || e.r.length > 64) continue;
+            const n = Number.isInteger(e.n) && e.n > 0 ? Math.min(e.n, 1000) : 1;
+            sizes.set(e.r, Math.max(sizes.get(e.r) || 0, n));
+        }
+        let users = 0;
+        for (const n of sizes.values()) users += n;
+        return { rooms: sizes.size, users, sizes };
+    }
+
+    /** 全站是否已滿、不能再開新房間：回傳 'rooms' / 'users' / null */
+    function serverFullReason(summary, limits = LIMITS) {
+        if (!summary) return null;
+        if (summary.rooms >= limits.maxRooms) return 'rooms';
+        if (summary.users >= limits.maxUsers) return 'users';
+        return null;
+    }
+
+    /** 全站已滿的提示文字；未滿回傳空字串 */
+    function serverFullText(summary, limits = LIMITS) {
+        switch (serverFullReason(summary, limits)) {
+            case 'rooms': return `目前同時進行的房間已達上限（${summary.rooms} / ${limits.maxRooms} 間），暫時無法建立新房間，請稍後再試。`;
+            case 'users': return `目前在線人數已達上限（${summary.users} / ${limits.maxUsers} 人），暫時無法建立新房間，請稍後再試。`;
+            default: return '';
+        }
+    }
+
+    /**
+     * 進房前的全站檢查：已存在的房間一律放行（房內人數由大廳 Presence 的 rank 檢查），
+     * 新房間要看房間數與全站連線數是否已達上限。讀不到統計時放行。
+     */
+    function checkRoomAdmission(summary, roomTag, limits = LIMITS) {
+        if (!summary) return { ok: true, existing: false };
+        if (summary.sizes.has(roomTag)) return { ok: true, existing: true };
+        const reason = serverFullReason(summary, limits);
+        if (reason) return { ok: false, existing: false, reason };
+        return { ok: true, existing: false };
+    }
+
+    /**
+     * Token bucket 節流器。take(now) 可送出時回傳 0 並扣一個額度，否則回傳還要等幾 ms。
+     * now 由呼叫端傳入（毫秒），方便測試。
+     */
+    function createRateLimiter({ rate, burst }, now = 0) {
+        let tokens = burst;
+        let last = now;
+        return {
+            take(t) {
+                tokens = Math.min(burst, tokens + Math.max(0, t - last) * rate / 1000);
+                last = Math.max(last, t);
+                if (tokens >= 1) {
+                    tokens -= 1;
+                    return 0;
+                }
+                return Math.max(1, Math.ceil((1 - tokens) * 1000 / rate));
+            }
         };
     }
 
@@ -630,6 +722,7 @@
         shortcutLayer, shortcutIndex,
         parseVoiceAnswers, stripWakeWord, voiceCandidates, chooseVoiceAnswer, findAnswerLayer, applyVoiceAnswers,
         analyzePresence,
+        LIMITS, summarizeRooms, serverFullReason, serverFullText, checkRoomAdmission, createRateLimiter,
         filterRoomCode, generateRoomCode, ROOM_CODE_CHARS, ROOM_CODE_LENGTH
     };
 });

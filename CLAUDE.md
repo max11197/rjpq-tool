@@ -16,7 +16,7 @@
 - 房號：「建立新房間」產生 6 碼短房號（`RJPQ.generateRoomCode`，字元排除 0/O、1/I/L），短房號本身就是房號，沒有對照表；也可輸入自訂房號。房號一律經 `RJPQ.filterRoomCode` 正規化（只留英數與 `-`、轉大寫，即不分大小寫），網址參數與正規化結果不同時以 `history.replaceState` 改寫網址列。密碼選填。
 - 外部依賴走 CDN：supabase-js 2.120.1（只用 Realtime；Supabase 專案 `rjpq-tool`，URL 與 publishable key 寫在 `js/realtime.js` 開頭）。
 - 單元測試：`npm test`（Node 內建 `node:test`，無任何相依套件，需 Node 20+）。測試檔在 `tests/`，只測 `js/core.js` 的純邏輯。
-- 端對端測試：`e2e/`（Playwright，獨立的 `package.json`，不影響根目錄「無相依套件」），預設連正式版與真實 Supabase；說明與最近一次報告見 `docs/e2e-report.md`。
+- 端對端測試：`e2e/`（Playwright，獨立的 `package.json`，不影響根目錄「無相依套件」），預設連正式版與真實 Supabase；說明與最近一次報告見 `docs/e2e-report.md`；`capacity.js` 會把全站房間數開到上限，避開使用尖峰再跑。
 - 無 lint、無打包。UI / 連線變更請開兩個以上分頁進同一房號手動測試同步。
 - 語音輸入需要安全環境（https 或 localhost），`file://` 在部分瀏覽器不能使用麥克風。本機測試用 `python -m http.server` 再開 `http://localhost:8000`。
 
@@ -53,15 +53,17 @@
 
 ## 即時同步（Supabase Realtime）
 
-- 兩個頻道：
+- 三個頻道：
   - 房間頻道 `rjpq-v1-room-<SHA-256(房號+密碼) 前 32 碼>`：Broadcast（`self: false`）傳盤面訊息。
   - 大廳頻道 `rjpq-v1-lobby-<房號>`：Presence，每人 track `{ v: 密碼驗證碼, t: 進房時間, obs }`，用於人數顯示與密碼檢查（`RJPQ.analyzePresence`）。
+  - 全站統計頻道 `rjpq-v1-stats`：Presence，**每房只由大廳最早進房者（`isRepresentative`）加入**並 track `{ r: 房號雜湊, n: 大廳連線數 }`；入口頁只讀，顯示房間數與在線人數。不可改成每人都加入（Presence 進出通知會隨人數平方成長，容易超過每秒 100 則）。
 - 沒有 Host。新成員進房（含斷線重連）廣播 `SYNC_REQUEST`，由同密碼成員中最早進房者回傳 `INIT { to }`；2 秒內沒收到就改帶 `all: true` 請所有人回應，只採用第一份。
 - 本機變更：先改本機盤面並 `renderPlatforms()`，再 `sendToRoom(payload)` 廣播給其他人；收到的人各自套用，不轉送。
 - 訊息類型：`SYNC_REQUEST`（`from`, `all?`）、`INIT`（全量，`to` 指定收件人）、`UPDATE`（單格 `index/value/xValue`）、`RESET`。
 - 收到的訊息一律先經 `RJPQ.isValidMessage` 驗證，新增訊息類型時要同步更新它與測試。
 - 密碼不經過網路比對：密碼不同就進到不同的房間頻道。最早進房者的驗證碼與自己不同即判定密碼錯誤；Presence 列表會陸續補齊，所以進房後 3 秒內持續檢查。
 - 斷線由 supabase-js 自動重連，重連成功後重新 `SYNC_REQUEST`。
+- 容量上限與節流（`RJPQ.LIMITS`，設計與估算見 `docs/capacity.md`）：全站 40 連線與 8 間房只擋開新房間（進房前讀統計，`checkRoomAdmission`），既有房間只受每房 8 連線限制（進房 3 秒內以 `rank` 檢查）；`sendToRoom` 以 token bucket 節流（每秒 2、瞬間 6，排隊不丟棄）；房內 30 分鐘無操作與訊息即斷線（`disconnectForIdle`，頂端提示可重新連線）。Supabase 的每秒 100 則把每位接收者都算進去。
 - 盤面不寫入資料庫，全員離開即消失。Supabase 後台已關閉註冊；Data API 只開放 `keepalive` schema（僅 `ping()`，供 `.github/workflows/supabase-keepalive.yml` 每天呼叫，避免免費專案因 7 天沒有資料庫查詢被暫停，Realtime 不算查詢）。
 
 ## 懸浮視窗

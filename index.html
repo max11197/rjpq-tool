@@ -17,6 +17,7 @@
         <div class="setup-card">
             <h1 class="setup-title">RJPQ 工具</h1>
             <p class="setup-subtitle">輸入房間代碼加入，或建立新房間取得 6 碼房號；自訂房號請輸入後點選加入房間</p>
+            <div id="entry-stats" class="entry-stats">正在讀取目前使用狀況...</div>
 
             <div class="input-group">
                 <input type="text" id="roomInput" class="setup-input" placeholder="房間代碼 (不分大小寫)" maxlength="50"
@@ -39,6 +40,11 @@
     </div>
 
     <div class="container-main" id="main-content" style="display: none;">
+        <!-- 閒置斷線提示 -->
+        <div id="idle-banner" class="idle-banner" style="display: none;">
+            <span>閒置太久已自動斷線，以釋出伺服器名額；盤面仍保留在本機</span>
+            <button class="capture-btn" onclick="reconnectAfterIdle()">重新連線</button>
+        </div>
         <div class="header-section">
             <div class="room-info" onclick="copyRoomCode()" title="點擊複製房間網址">
                 <span class="room-label">房間代號 (點擊複製房間網址)</span>

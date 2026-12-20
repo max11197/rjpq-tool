@@ -8,7 +8,8 @@
     "x-mark-reset": "node x-mark-reset.js",
     "long-press": "node long-press-landscape.js",
     "multi-room": "node multi-room.js",
-    "all": "node single-room.js && node x-mark-reset.js && node long-press-landscape.js && node multi-room.js"
+    "capacity": "node capacity.js",
+    "all": "node single-room.js && node x-mark-reset.js && node long-press-landscape.js && node multi-room.js && node capacity.js"
   },
   "devDependencies": {
     "playwright": "^1.50.0"

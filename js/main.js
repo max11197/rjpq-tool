@@ -18,6 +18,16 @@ document.addEventListener("DOMContentLoaded", () => {
         document.getElementById('room-setup-overlay').style.display = 'flex';
         document.getElementById('main-content').style.display = 'none';
 
+        // 被擋下（房間已滿、密碼錯誤）回到入口時帶入剛才的房號
+        try {
+            const last = sessionStorage.getItem('rjpq.lastRoom');
+            if (last) {
+                document.getElementById('roomInput').value = last;
+                sessionStorage.removeItem('rjpq.lastRoom');
+            }
+        } catch (e) { /* 無痕模式可能不能讀 */ }
+        startEntryStats();
+
         // 綁定輸入框 Enter 事件
         document.getElementById('roomInput').addEventListener('keypress', (e) => {
             if (e.key === 'Enter') joinRoom();
@@ -60,6 +70,8 @@ document.addEventListener("DOMContentLoaded", () => {
         initRealtime();
         renderPlatforms();
         initScreenWakeLock();
+        // 有操作就重新計算閒置時間（盤面變更、收到訊息在 realtime.js 計算）
+        ['pointerdown', 'keydown'].forEach(ev => document.addEventListener(ev, markActivity, { passive: true }));
     }
 });
 
@@ -92,6 +104,11 @@ function joinRoom() {
 function createRoom() {
     const pwdInput = document.getElementById('passwordInput');
     const pwd = pwdInput ? pwdInput.value.trim() : "";
+    const fullText = entryServerFullText();
+    if (fullText) {
+        showError(fullText);
+        return;
+    }
     const randomCode = RJPQ.generateRoomCode();
 
     window.location.search = `?code=${randomCode}&pwd=${encodeURIComponent(pwd)}`;

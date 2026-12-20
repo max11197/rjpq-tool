@@ -290,6 +290,35 @@ function updatePeerCount(info) {
     count.innerText = `● ${info.players} 位玩家在線` + (info.observers > 0 ? ` (+${info.observers}觀看)` : "");
 }
 
+/**
+ * 入口頁的全站統計。summary 為 RJPQ.summarizeRooms 的結果；
+ * opts：loading 讀取中、error 讀不到、paused 已停止即時更新（點擊重新讀取）
+ */
+function renderEntryStats(summary, { loading = false, error = false, paused = false } = {}) {
+    const el = document.getElementById('entry-stats');
+    if (!el) return;
+    const { maxRooms, maxUsers } = RJPQ.LIMITS;
+    const full = !!RJPQ.serverFullReason(summary);
+    let text;
+    if (loading) text = "正在讀取目前使用狀況...";
+    else if (error || !summary) text = "無法取得目前使用狀況";
+    else {
+        text = `目前 ${summary.rooms} / ${maxRooms} 間房間・${summary.users} / ${maxUsers} 人在線`;
+        if (full) text += "（已滿，暫時無法建立新房間，可加入既有房間）";
+    }
+    if (paused) text += "・點擊更新";
+    el.textContent = text;
+    el.classList.toggle('full', full);
+    el.classList.toggle('clickable', paused);
+    el.onclick = paused ? () => startEntryStats() : null;
+}
+
+/** 閒置斷線提示 */
+function showIdleBanner(show) {
+    const el = document.getElementById('idle-banner');
+    if (el) el.style.display = show ? '' : 'none';
+}
+
 /* =========================================================
    快捷鍵（主頁與懸浮視窗共用）
    ========================================================= */

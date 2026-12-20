@@ -590,6 +590,48 @@ body {
     font-size: 0.9rem;
 }
 
+/* 入口：全站房間數與在線人數 */
+.entry-stats {
+    margin: -1.5rem 0 1.5rem;
+    color: #7dd3fc;
+    font-size: 0.95rem;
+}
+
+.entry-stats.full {
+    color: #fbbf24;
+}
+
+.entry-stats.clickable {
+    cursor: pointer;
+    text-decoration: underline dotted;
+}
+
+/* 閒置斷線提示：固定在畫面頂端，不參與手機橫向的 grid 版面 */
+.idle-banner {
+    position: fixed;
+    top: max(0.75rem, env(safe-area-inset-top));
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 1500;
+    width: max-content;
+    max-width: calc(100vw - 1.5rem);
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.6rem 0.9rem;
+    background: rgba(15, 23, 42, 0.95);
+    border: 1px solid #fbbf24;
+    border-radius: 12px;
+    color: #fde68a;
+    font-size: 0.9rem;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+}
+
+.idle-banner .capture-btn {
+    flex-shrink: 0;
+    padding: 0.4rem 0.9rem;
+}
+
 .instruction-section {
     margin-top: 2rem;
     padding: 1.5rem;
@@ -1338,6 +1380,11 @@ body {
         margin-bottom: 1.5rem;
     }
 
+    .entry-stats {
+        margin: -0.75rem 0 1.25rem;
+        font-size: 0.9rem;
+    }
+
     .setup-btn {
         padding: 0.85rem 1.5rem;
         font-size: 1rem;
@@ -1555,6 +1602,11 @@ body {
     .setup-subtitle {
         margin-bottom: 1rem;
         font-size: 0.9rem;
+    }
+
+    .entry-stats {
+        margin: -0.5rem 0 1rem;
+        font-size: 0.85rem;
     }
 
     .input-group {
