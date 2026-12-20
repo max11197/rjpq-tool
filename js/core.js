@@ -652,13 +652,32 @@
     /**
      * 進房前的全站檢查：已存在的房間一律放行（房內人數由大廳 Presence 的 rank 檢查），
      * 新房間要看房間數與全站連線數是否已達上限。讀不到統計時放行。
+     * resumed：剛重新整理、沿用原本身分的人一律放行（獨自一人時房間會暫時從統計消失）。
      */
-    function checkRoomAdmission(summary, roomTag, limits = LIMITS) {
+    function checkRoomAdmission(summary, roomTag, limits = LIMITS, { resumed = false } = {}) {
         if (!summary) return { ok: true, existing: false };
-        if (summary.sizes.has(roomTag)) return { ok: true, existing: true };
+        if (summary.sizes.has(roomTag) || resumed) return { ok: true, existing: true };
         const reason = serverFullReason(summary, limits);
         if (reason) return { ok: false, existing: false, reason };
         return { ok: true, existing: false };
+    }
+
+    // --- 重新整理沿用身分 ---
+
+    const RESUME_WINDOW_MS = 5 * 60 * 1000;
+
+    /**
+     * 重新整理時沿用原本的成員代號與進房時間，避免被算成新成員（多算 1 人、排到最後被當成超額）。
+     * saved 為存在 sessionStorage 的 { code, v, id, t, at }：
+     *   code = 房號、v = 密碼驗證碼、id = 成員代號、t = 進房時間、at = 最後一次在線時間
+     * 同房號、同密碼，且最後在線不超過 windowMs 才沿用，回傳 { id, t }；否則 null。
+     */
+    function resumeSession(saved, { code, v, now, windowMs = RESUME_WINDOW_MS }) {
+        if (!saved || typeof saved !== 'object') return null;
+        if (saved.code !== code || saved.v !== v) return null;
+        if (!isMemberId(saved.id) || !Number.isFinite(saved.t) || !Number.isFinite(saved.at)) return null;
+        if (saved.t > saved.at || saved.at > now || now - saved.at > windowMs) return null;
+        return { id: saved.id, t: saved.t };
     }
 
     /**
@@ -723,6 +742,7 @@
         parseVoiceAnswers, stripWakeWord, voiceCandidates, chooseVoiceAnswer, findAnswerLayer, applyVoiceAnswers,
         analyzePresence,
         LIMITS, summarizeRooms, serverFullReason, serverFullText, checkRoomAdmission, createRateLimiter,
+        RESUME_WINDOW_MS, resumeSession,
         filterRoomCode, generateRoomCode, ROOM_CODE_CHARS, ROOM_CODE_LENGTH
     };
 });

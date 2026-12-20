@@ -717,6 +717,10 @@ describe('進房檢查 checkRoomAdmission', () => {
         assert.equal(r.reason, 'users');
     });
 
+    test('重新整理沿用身分的人即使房間已從統計消失、全站已滿也放行', () => {
+        assert.equal(RJPQ.checkRoomAdmission(summary, 'c', limits(2, 8), { resumed: true }).ok, true);
+    });
+
     test('已存在的房間即使全站已滿也放行', () => {
         assert.deepEqual(RJPQ.checkRoomAdmission(summary, 'a', limits(2, 8)), { ok: true, existing: true });
     });
@@ -763,5 +767,34 @@ describe('節流 createRateLimiter', () => {
         const lim = RJPQ.createRateLimiter({ rate: 1, burst: 1 }, 1000);
         assert.equal(lim.take(1000), 0);
         assert.ok(lim.take(0) > 0);
+    });
+});
+
+describe('重新整理沿用身分 resumeSession', () => {
+    const now = 1_000_000;
+    const saved = { code: 'ABC', v: 'k', id: 'me', t: now - 60_000, at: now - 1_000 };
+    const opts = { code: 'ABC', v: 'k', now };
+
+    test('同房號、同密碼且剛離開 → 沿用代號與進房時間', () => {
+        assert.deepEqual(RJPQ.resumeSession(saved, opts), { id: 'me', t: now - 60_000 });
+    });
+
+    test('換房號或密碼不沿用', () => {
+        assert.equal(RJPQ.resumeSession(saved, { ...opts, code: 'XYZ' }), null);
+        assert.equal(RJPQ.resumeSession(saved, { ...opts, v: 'other' }), null);
+    });
+
+    test('離開太久不沿用', () => {
+        const old = { ...saved, at: now - RJPQ.RESUME_WINDOW_MS - 1 };
+        assert.equal(RJPQ.resumeSession(old, opts), null);
+    });
+
+    test('資料不合法不沿用', () => {
+        assert.equal(RJPQ.resumeSession(null, opts), null);
+        assert.equal(RJPQ.resumeSession('x', opts), null);
+        assert.equal(RJPQ.resumeSession({ ...saved, id: '' }, opts), null);
+        assert.equal(RJPQ.resumeSession({ ...saved, t: 'x' }, opts), null);
+        assert.equal(RJPQ.resumeSession({ ...saved, at: now + 5_000 }, opts), null, '時間在未來');
+        assert.equal(RJPQ.resumeSession({ ...saved, t: saved.at + 1 }, opts), null, '進房時間晚於最後在線');
     });
 });

@@ -4,6 +4,7 @@
   "description": "楓之谷羅密歐與茱麗葉組隊任務第六關平台標記工具",
   "license": "SEE LICENSE IN LICENSE",
   "scripts": {
-    "test": "node --test \"tests/**/*.test.js\""
+    "test": "node --test \"tests/**/*.test.js\"",
+    "bump": "node tools/bump-assets.js"
   }
 }

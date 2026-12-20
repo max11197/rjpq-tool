@@ -89,6 +89,24 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     max.maxRoomMembers, { timeout: 8000 }).catch(() => { });
   const stillIn = await a1.evaluate(() => document.getElementById('peer-count').innerText);
   check('先進房的人不受影響', /8 位玩家/.test(stillIn), stillIn);
+
+  // 4b. 滿房時重新整理：沿用原本身分，不被當成第 9 人、人數不多算、盤面由隊友傳回
+  const idBefore = await a2.evaluate(() => myId);
+  const counts = [];
+  const sampler = setInterval(async () => {
+    try { counts.push(await a1.evaluate(() => document.getElementById('peer-count').innerText)); } catch (e) { }
+  }, 200);
+  a2.alerts.length = 0;
+  await a2.reload();
+  await a2.waitForFunction(() => roomReady && !awaitingSync, null, { timeout: 15000 });
+  await sleep(3000);
+  clearInterval(sampler);
+  check('滿房時重新整理不會被擋', a2.alerts.length === 0 && a2.url().includes('code='), JSON.stringify(a2.alerts));
+  check('重新整理沿用同一個成員代號', await a2.evaluate(() => myId) === idBefore);
+  const overCount = counts.filter(t => /(9|10) 位玩家/.test(t));
+  check('重新整理期間人數不會多算', overCount.length === 0, `取樣 ${counts.length} 次，多算 ${overCount.length} 次`);
+  const [d1, d2] = await Promise.all([a1, a2].map(p => p.evaluate(() => JSON.stringify(roomData))));
+  check('重新整理後盤面由隊友傳回', d1 === d2 && JSON.parse(d2).some(v => v !== 4));
   for (const p of extra) await p.close();
   await over.close();
 
@@ -123,7 +141,28 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   await sOld.goto(`${URL}?code=${roomA}&pwd=`);
   await sOld.waitForFunction(() => document.getElementById('status-text').innerText.includes('已連線'), null, { timeout: 15000 });
   check('人數已滿時既有房間仍可加入', sOld.alerts.length === 0);
+  await sOld.close();
+
+  // 5b. 獨自一人、全站人數已滿時重新整理：沿用身分放行（房間可能已暫時從統計消失）
   await small.close();
+  const small2 = await browser.newContext({ viewport: { width: 700, height: 900 } });
+  await small2.addInitScript(limit => {
+    let api;
+    Object.defineProperty(window, 'RJPQ', {
+      configurable: true, get: () => api, set: v => { api = v; api.LIMITS.maxUsers = limit; }
+    });
+  }, cur.users + 1);
+  const solo2 = await small2.newPage();
+  solo2.alerts = [];
+  solo2.on('dialog', d => { solo2.alerts.push(d.message()); d.accept(); });
+  await solo2.goto(`${URL}?code=CAP${tag}S&pwd=`);
+  await solo2.waitForFunction(() => roomReady, null, { timeout: 15000 });
+  await waitEntryStats(entry, st => st.users === cur.users + 1);
+  await solo2.reload();
+  await solo2.waitForFunction(() => roomReady, null, { timeout: 15000 }).catch(() => { });
+  check('獨自一人、全站已滿時重新整理仍可回到房間', solo2.alerts.length === 0 && solo2.url().includes('code='),
+    JSON.stringify(solo2.alerts));
+  await small2.close();
 
   // 6. 全站房間上限：補滿到上限，新房間被拒絕、既有房間仍可加入
   await sleep(3000);

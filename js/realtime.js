@@ -22,8 +22,12 @@ const STATS_REPORT_DELAY_MS = 1500;  // 房內人數變動後合併回報
 const LOBBY_STATS_LIVE_MS = 2 * 60 * 1000; // 入口即時更新統計的時間，之後斷線並改為點擊更新
 const IDLE_CHECK_MS = 60 * 1000;
 
-const myId = crypto.randomUUID();
+const SESSION_KEY = 'rjpq.session';
+
+// 重新整理時若能沿用（RJPQ.resumeSession），initRealtime 會換成原本的代號
+let myId = crypto.randomUUID();
 let joinedAt = Date.now();
+let resumed = null;        // 沿用的 { id, t }，只用於第一次進房
 let sbClient = null;
 let lobbyChannel = null;
 let roomChannel = null;
@@ -72,26 +76,60 @@ async function initRealtime() {
     // 統計頻道是公開的，只放房號雜湊，不洩漏房號
     myRoomTag = (await sha256Hex(`tag\n${roomCode}`)).slice(0, 12);
 
+    resumed = RJPQ.resumeSession(loadSession(), { code: roomCode, v: myVerifier, now: Date.now() });
+    if (resumed) myId = resumed.id;
+
     if (!(await admitToServer())) {
         onServerFull();
         return;
     }
     connectRoom();
 
-    setInterval(checkIdle, IDLE_CHECK_MS);
+    setInterval(() => {
+        checkIdle();
+        if (lobbyChannel && !idleDisconnected) saveSession();
+    }, IDLE_CHECK_MS);
     document.addEventListener('visibilitychange', checkIdle);
+    window.addEventListener('pagehide', () => {
+        if (lobbyChannel && !idleDisconnected) saveSession();
+    });
+}
+
+/* ---------- 重新整理沿用身分（存在分頁的 sessionStorage） ---------- */
+
+function loadSession() {
+    try {
+        return JSON.parse(sessionStorage.getItem(SESSION_KEY) || 'null');
+    } catch (e) {
+        return null;
+    }
+}
+
+function saveSession() {
+    try {
+        sessionStorage.setItem(SESSION_KEY, JSON.stringify({
+            code: roomCode, v: myVerifier, id: myId, t: joinedAt, at: Date.now()
+        }));
+    } catch (e) { /* 無痕模式可能不能寫 */ }
+}
+
+function clearSession() {
+    try { sessionStorage.removeItem(SESSION_KEY); } catch (e) { /* 忽略 */ }
 }
 
 /** 進房前讀取全站統計：新房間在房間數已滿時拒絕；讀不到統計就放行 */
 async function admitToServer() {
     const summary = await fetchStatsOnce();
     lastAdmissionSummary = summary;
-    return RJPQ.checkRoomAdmission(summary, myRoomTag).ok;
+    return RJPQ.checkRoomAdmission(summary, myRoomTag, RJPQ.LIMITS, { resumed: !!resumed }).ok;
 }
 
 /** 訂閱房間與大廳頻道（首次進房、閒置斷線後重新連線共用） */
 function connectRoom() {
-    joinedAt = Date.now();
+    // 重新整理沿用原本的進房時間；閒置後重新連線則視為新進房（本機盤面可能已過時，不該當回應者）
+    joinedAt = resumed ? resumed.t : Date.now();
+    resumed = null;
+    saveSession();
     passwordCheckDeadline = 0;
     markActivity();
 
@@ -159,6 +197,7 @@ function onPresenceSync() {
 /** 離開房間回到入口；入口會帶入剛才的房號 */
 function leaveToEntry(statusText, message) {
     updateStatus("offline", statusText);
+    clearSession();
     if (sbClient) sbClient.removeAllChannels();
     try { sessionStorage.setItem('rjpq.lastRoom', roomCode); } catch (e) { /* 無痕模式可能不能寫 */ }
     alert(message);
@@ -361,8 +400,11 @@ function requestSync(all) {
     awaitingSync = true;
     clearTimeout(syncRetryTimer);
     sendToRoom({ type: 'SYNC_REQUEST', from: myId, all });
-    syncRetryTimer = all ? null : setTimeout(() => {
-        if (awaitingSync) requestSync(true);
+    // 請所有人回應後仍沒收到，就當作房內只有自己，以本機盤面為準（之後也能回應別人）
+    syncRetryTimer = setTimeout(() => {
+        if (!awaitingSync) return;
+        if (all) awaitingSync = false;
+        else requestSync(true);
     }, SYNC_RETRY_MS);
 }
 
@@ -375,6 +417,8 @@ function handleData(payload) {
     switch (payload.type) {
         case 'SYNC_REQUEST':
             if (payload.from === myId) return;
+            // 自己還在等盤面（剛重新整理、斷線重連）時不回應，以免送出空白或過時的盤面
+            if (awaitingSync) return;
             if (payload.all || presenceInfo().responderId === myId) {
                 sendToRoom({ type: 'INIT', to: payload.from, data: roomData, xData: xMarkData });
             }
